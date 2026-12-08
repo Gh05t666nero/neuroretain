@@ -3,33 +3,14 @@ import subprocess
 import sys
 
 import numpy as np
-import pandas as pd
 import pytest
+from conftest import FAST, arrays_of
 
 from neuroretain import config
-from neuroretain.export import export_model, load_networks, onnx_difference
+from neuroretain.export import load_networks, onnx_difference
 from neuroretain.inference import Predictor
 from neuroretain.models import build_networks
 from neuroretain.train import network_inputs, train_run
-
-FAST = {"hidden": 16, "embed_dim": 16, "epochs": 2, "batch_size": 8, "patience": 2}
-
-
-def arrays_of(pipeline) -> dict:
-    encoding = pipeline["encoding"]
-    return {**pipeline["sequences"], "n_skills": encoding.n_skills, "n_items": encoding.n_items}
-
-
-@pytest.fixture(scope="module")
-def trained(pipeline, tmp_path_factory):
-    out = tmp_path_factory.mktemp("run")
-    record = train_run(
-        {**FAST, "level": "time"},
-        arrays_of(pipeline),
-        out,
-        {"code_version": "test", "data_sha256": "test"},
-    )
-    return out, record
 
 
 @pytest.mark.parametrize(
@@ -134,32 +115,6 @@ def test_run_record_and_weights_reload(pipeline, trained):
     table = pipeline["table"]
     assert set(table["split"].to_numpy()[held_out]) == {"val", "test", "test_future"}
     assert len(held_out) == (table["split"] != "train").sum()
-
-
-@pytest.fixture(scope="module")
-def exported(pipeline, trained, tmp_path_factory):
-    out, record = trained
-    arrays = arrays_of(pipeline)
-    _, infer_net, _ = load_networks(out, arrays["n_skills"], arrays["n_items"])
-    model_dir = tmp_path_factory.mktemp("models") / "neuroretain-test"
-    names = pd.DataFrame(
-        {
-            "skill_id": pipeline["item_skills"]["skill_id"],
-            "node_code": pipeline["item_skills"]["node_code"],
-            "node_name": pipeline["item_skills"]["node_name"],
-        }
-    )
-    export_model(
-        model_dir,
-        infer_net,
-        pipeline["encoding"],
-        names,
-        record,
-        {"temperature": 1.3, "threshold": 0.5},
-        {},
-        {},
-    )
-    return model_dir, infer_net
 
 
 def history_of(pipeline, student: int, n: int) -> list[dict]:

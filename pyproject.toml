@@ -20,6 +20,9 @@ train = [
     "scikit-learn==1.6.1",
     "tensorflow==2.21.0",
 ]
+api = [
+    "fastapi[standard]>=0.165.2",
+]
 
 [dependency-groups]
 dev = [

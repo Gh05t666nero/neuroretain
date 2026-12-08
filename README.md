@@ -2,7 +2,7 @@
 
 Sistem *knowledge tracing* untuk matematika SMP: dari riwayat jawaban seorang siswa, model memperkirakan peluang ia menjawab benar pada tiap keterampilan (skill), sekarang dan beberapa hari ke depan, supaya guru tahu siapa perlu mengulang apa.
 
-Repo ini memuat tahap **model**: riset, pembersihan data, pelatihan, evaluasi, dan ekspor. Lapisan web belum dibuat; yang disediakan untuknya adalah satu berkas model, satu manifest, dan satu fungsi inferensi.
+Repo ini memuat tahap **model** (riset, pembersihan data, pelatihan, evaluasi, ekspor) dan **API HTTP** untuk demo web. Tampilan webnya belum dibuat.
 
 ## Hasil
 
@@ -34,7 +34,8 @@ Semua angka di atas berasal dari `notebooks/05_evaluation_and_retention.ipynb` d
 | `notebooks/05_evaluation_and_retention.ipynb` | Evaluasi uji, bootstrap, kalibrasi, irisan, pembacaan retensi |
 | `notebooks/06_export_and_inference.ipynb` | Ekspor ONNX, uji kesetaraan, contoh pemakaian antarmuka inferensi |
 | `notebooks/07_intelligent_system_analysis.ipynb` | Analisis sistem cerdas: lima elemen, tujuan berlapis, stok–aliran |
-| `src/neuroretain/` | Paket: `config` (path, seed, hyperparameter), `data`, `splits`, `features`, `models`, `train`, `evaluate`, `export`, `inference`, `plots` |
+| `src/neuroretain/` | Paket: `config` (path, seed, hyperparameter), `data`, `splits`, `features`, `models`, `train`, `evaluate`, `export`, `inference`, `plots`, `api` (API HTTP), `demo` (kelas sintetis) |
+| `reports/api/openapi.json` | Kontrak API untuk tim frontend; diuji sama dengan aplikasinya |
 | `src/neuroretain/resources/ccss_to_fase_d.csv` | Tabel asumsi pemetaan CCSS ke elemen Fase D, dengan alasan per baris |
 | `scripts/` | `make_runs.py` (daftar run pelatihan) dan `colab_train.py` (dijalankan di VM Colab) |
 | `tests/` | Pengujian encoding urutan, pembagian data, jendela fitur, jeda, kebocoran, kesetaraan ONNX, dan pemindai keluaran notebook |
@@ -63,6 +64,30 @@ Tiga hal yang perlu diketahui perancang antarmuka (rinciannya di notebook 05 dan
 1. Perkiraan per skill banyak dipengaruhi performa umum terakhir siswa. Tampilkan bersama jumlah latihan, jumlah benar, dan kapan terakhir dilatih.
 2. Horizon di atas tujuh hari jangan ditampilkan sebagai kurva pudar.
 3. Skill tanpa soal yang dikenal data latih mengembalikan `None`.
+
+## API untuk demo web
+
+```
+uv sync --all-extras
+uv run fastapi dev src/neuroretain/api.py
+```
+
+Dokumentasi interaktif ada di `http://127.0.0.1:8000/docs`. API membaca model dari `models/neuroretain-v1` (atau dari variabel lingkungan `NEURORETAIN_MODEL_DIR`); tanpa model, semua endpoint menjawab 503 dengan penjelasan.
+
+| Endpoint | Guna |
+|---|---|
+| `GET /v1/health`, `GET /v1/model`, `GET /v1/skills` | Tanda hidup, kartu model, katalog skill |
+| `POST /v1/mastery-estimates` | Riwayat satu siswa → perkiraan per skill; tidak menyimpan apa pun |
+| `GET /v1/classes`, `GET /v1/classes/{class_id}/students` | Kelas demo dan daftar siswa dengan ringkasan per elemen |
+| `GET /v1/classes/{class_id}/review-recommendations` | Siapa perlu mengulang apa |
+| `GET /v1/students/{student_id}`, `.../mastery`, `.../interactions` | Ringkasan, perkiraan, dan riwayat satu siswa |
+| `POST /v1/students/{student_id}/interactions` | Menambah satu jawaban |
+
+- Kelas, siswa, dan riwayat di API adalah **data sintetis** yang dibuat ulang tiap server dinyalakan (`src/neuroretain/demo.py`). Data siswa asli tidak pernah masuk.
+- Horizon dibatasi 0–14 hari; di atas itu API menolak karena evaluasi tidak mendukungnya.
+- Semua galat berbentuk RFC 9457 (`application/problem+json`) dan menunjuk field yang salah.
+- API hanya untuk localhost dan tanpa autentikasi. Menaruhnya di hosting publik berarti artefak model keluar dari mesin, jadi perlu keputusan kelompok dan tinjauan lisensi lebih dulu.
+- Setelah mengubah endpoint, perbarui kontraknya: `uv run python -m neuroretain.api > reports/api/openapi.json`.
 
 ## Menjalankan ulang
 
@@ -117,7 +142,7 @@ Dataset berlisensi CC BY-NC 4.0 dan terikat perjanjian penggunaan data.
 
 ## Pekerjaan berikutnya
 
-1. Memutuskan stack web dan membangun tampilan guru di atas `predict_mastery`.
+1. Memutuskan stack frontend dan membangun tampilan guru di atas API (`reports/api/openapi.json`).
 2. Mencocokkan dua angka konteks dan teks Capaian Pembelajaran dengan dokumen resmi sebelum dikutip di laporan.
 3. Mengumpulkan data siswa Indonesia dengan waktu mulai dan waktu selesai tercatat terpisah, lalu melatih dan menilai ulang.
 4. Menyiapkan pemantauan kinerja dan kalibrasi ulang berkala.

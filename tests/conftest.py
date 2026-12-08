@@ -6,8 +6,10 @@ import pytest
 
 from neuroretain import config
 from neuroretain.data import clean_interactions, clean_problems
+from neuroretain.export import export_model, load_networks
 from neuroretain.features import build_feature_table, build_sequences, fit_encoding
 from neuroretain.splits import split_interactions
+from neuroretain.train import train_run
 
 CUTOFF = "2022-08-01"
 
@@ -92,3 +94,49 @@ def run_pipeline(raw_frames):
 @pytest.fixture(scope="session")
 def pipeline(raw):
     return run_pipeline(raw)
+
+
+FAST = {"hidden": 16, "embed_dim": 16, "epochs": 2, "batch_size": 8, "patience": 2}
+
+
+def arrays_of(pipeline) -> dict:
+    encoding = pipeline["encoding"]
+    return {**pipeline["sequences"], "n_skills": encoding.n_skills, "n_items": encoding.n_items}
+
+
+@pytest.fixture(scope="session")
+def trained(pipeline, tmp_path_factory):
+    out = tmp_path_factory.mktemp("run")
+    record = train_run(
+        {**FAST, "level": "time"},
+        arrays_of(pipeline),
+        out,
+        {"code_version": "test", "data_sha256": "test"},
+    )
+    return out, record
+
+
+@pytest.fixture(scope="session")
+def exported(pipeline, trained, tmp_path_factory):
+    out, record = trained
+    arrays = arrays_of(pipeline)
+    _, infer_net, _ = load_networks(out, arrays["n_skills"], arrays["n_items"])
+    model_dir = tmp_path_factory.mktemp("models") / "neuroretain-test"
+    names = pd.DataFrame(
+        {
+            "skill_id": pipeline["item_skills"]["skill_id"],
+            "node_code": pipeline["item_skills"]["node_code"],
+            "node_name": pipeline["item_skills"]["node_name"],
+        }
+    )
+    export_model(
+        model_dir,
+        infer_net,
+        pipeline["encoding"],
+        names,
+        record,
+        {"temperature": 1.3, "threshold": 0.5},
+        {},
+        {},
+    )
+    return model_dir, infer_net

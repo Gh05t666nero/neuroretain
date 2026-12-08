@@ -1,0 +1,1770 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "neuroretain",
+  "description": "\nPerkiraan penguasaan per skill matematika dari riwayat jawaban siswa.\n\n**Cara membaca angkanya.** `mastery` adalah peluang (0–1) siswa menjawab benar pada\npercobaan pertama tanpa bantuan, dirata-rata atas soal skill itu yang dikenal model.\n\n- Perkiraan per skill banyak diwarnai performa umum terakhir siswa, jadi tampilkan\n  bersama `n_practice`, `n_correct`, dan `last_practiced_at`.\n- Horizon hanya 0–14 hari. Jangan digambar sebagai kurva pudar per siswa.\n- `basis` menjelaskan asal angka: `practiced` (pernah dilatih), `prior_only` (belum\n  pernah; hanya perkiraan awal), `unavailable` (`mastery` kosong karena model tidak\n  mengenal satu pun soal skill itu).\n- Kelas, siswa, dan interaksi di bawah `/v1/classes` dan `/v1/students` adalah data\n  **sintetis** yang dibuat ulang tiap server dinyalakan.\n\n**Galat** selalu `application/problem+json` (RFC 9457). Field `type` berisi salah satu\ndari `/problems/validation-error`, `/problems/unsupported-horizon`,\n`/problems/not-found`, `/problems/model-unavailable`, atau `about:blank`. Untuk galat\nvalidasi, `errors[]` menunjuk tempatnya: `pointer` (JSON Pointer ke body) atau\n`parameter` (nama parameter kueri).\n",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/v1/health": {
+   "get": {
+    "tags": [
+     "model"
+    ],
+    "summary": "Tanda hidup dan model termuat",
+    "operationId": "health_v1_health_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Health"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/model": {
+   "get": {
+    "tags": [
+     "model"
+    ],
+    "summary": "Kartu model",
+    "operationId": "model_card_v1_model_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelCard"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/skills": {
+   "get": {
+    "tags": [
+     "model"
+    ],
+    "summary": "Katalog skill",
+    "operationId": "skills_v1_skills_get",
+    "parameters": [
+     {
+      "name": "elemen",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Elemen"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Skills"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/mastery-estimates": {
+   "post": {
+    "tags": [
+     "model"
+    ],
+    "summary": "Perkiraan penguasaan dari sebuah riwayat",
+    "description": "Kueri baca dengan body: tidak ada yang disimpan atau dibuat. Riwayat diurutkan server menurut `end_time`.",
+    "operationId": "estimate_mastery_v1_mastery_estimates_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MasteryRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MasteryResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/classes": {
+   "get": {
+    "tags": [
+     "kelas demo"
+    ],
+    "summary": "Daftar kelas (sintetis)",
+    "operationId": "classes_v1_classes_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Classes"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/classes/{class_id}/students": {
+   "get": {
+    "tags": [
+     "kelas demo"
+    ],
+    "summary": "Daftar siswa dengan ringkasan per elemen",
+    "operationId": "students_v1_classes__class_id__students_get",
+    "parameters": [
+     {
+      "name": "class_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Class Id"
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "mean_mastery",
+        "-n_review_skills",
+        "display_name"
+       ],
+       "type": "string",
+       "default": "mean_mastery",
+       "title": "Sort"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Students"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/classes/{class_id}/review-recommendations": {
+   "get": {
+    "tags": [
+     "kelas demo"
+    ],
+    "summary": "Siapa perlu mengulang apa",
+    "description": "Skill yang pernah dilatih dan perkiraannya pada `horizon_days` di bawah `below`, dari yang terendah. Ambang bawaan adalah asumsi, bukan hasil validasi.",
+    "operationId": "review_recommendations_v1_classes__class_id__review_recommendations_get",
+    "parameters": [
+     {
+      "name": "class_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Class Id"
+      }
+     },
+     {
+      "name": "horizon_days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 7,
+       "title": "Horizon Days"
+      }
+     },
+     {
+      "name": "below",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number",
+       "maximum": 1,
+       "exclusiveMinimum": 0,
+       "default": 0.5,
+       "title": "Below"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Recommendations"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/students/{student_id}": {
+   "get": {
+    "tags": [
+     "kelas demo"
+    ],
+    "summary": "Ringkasan satu siswa",
+    "operationId": "student_v1_students__student_id__get",
+    "parameters": [
+     {
+      "name": "student_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Student Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Student"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/students/{student_id}/mastery": {
+   "get": {
+    "tags": [
+     "kelas demo"
+    ],
+    "summary": "Perkiraan penguasaan satu siswa, per jam terkini",
+    "operationId": "student_mastery_v1_students__student_id__mastery_get",
+    "parameters": [
+     {
+      "name": "student_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Student Id"
+      }
+     },
+     {
+      "name": "horizons_days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d+(,\\d+){0,3}$",
+       "description": "Dipisah koma, misalnya `0,7`.",
+       "default": "0,7",
+       "title": "Horizons Days"
+      },
+      "description": "Dipisah koma, misalnya `0,7`."
+     },
+     {
+      "name": "elemen",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Elemen"
+      }
+     },
+     {
+      "name": "practiced_only",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Practiced Only"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MasteryResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/students/{student_id}/interactions": {
+   "get": {
+    "tags": [
+     "kelas demo"
+    ],
+    "summary": "Riwayat jawaban, terbaru dulu",
+    "operationId": "interactions_v1_students__student_id__interactions_get",
+    "parameters": [
+     {
+      "name": "student_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Student Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Interactions"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "kelas demo"
+    ],
+    "summary": "Tambah satu jawaban",
+    "operationId": "add_interaction_v1_students__student_id__interactions_post",
+    "parameters": [
+     {
+      "name": "student_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Student Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Event"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Interaction"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/students/{student_id}/interactions/{interaction_id}": {
+   "get": {
+    "tags": [
+     "kelas demo"
+    ],
+    "summary": "Satu jawaban",
+    "operationId": "interaction_v1_students__student_id__interactions__interaction_id__get",
+    "parameters": [
+     {
+      "name": "student_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Student Id"
+      }
+     },
+     {
+      "name": "interaction_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Interaction Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Interaction"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Classes": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/SchoolClass"
+      },
+      "type": "array",
+      "title": "Items"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "title": "Classes",
+    "description": "Daftar kelas."
+   },
+   "ElemenSummary": {
+    "properties": {
+     "elemen": {
+      "type": "string",
+      "title": "Elemen"
+     },
+     "n_skills_practiced": {
+      "type": "integer",
+      "title": "N Skills Practiced"
+     },
+     "mean_mastery": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mean Mastery"
+     }
+    },
+    "type": "object",
+    "required": [
+     "elemen",
+     "n_skills_practiced",
+     "mean_mastery"
+    ],
+    "title": "ElemenSummary",
+    "description": "Rata-rata perkiraan sekarang atas skill yang pernah dilatih di satu elemen."
+   },
+   "Estimate": {
+    "properties": {
+     "horizon_days": {
+      "type": "integer",
+      "title": "Horizon Days"
+     },
+     "mastery": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mastery"
+     }
+    },
+    "type": "object",
+    "required": [
+     "horizon_days",
+     "mastery"
+    ],
+    "title": "Estimate",
+    "description": "Perkiraan pada satu horizon."
+   },
+   "Event": {
+    "properties": {
+     "problem_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Problem Id",
+      "description": "Soal dari bank soal model."
+     },
+     "skill_ids": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array",
+        "maxItems": 3,
+        "minItems": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Skill Ids",
+      "description": "Skill soal di luar bank soal. Diabaikan bila `problem_id` dikenal."
+     },
+     "correct": {
+      "type": "boolean",
+      "title": "Correct",
+      "description": "Benar pada percobaan pertama tanpa bantuan."
+     },
+     "end_time": {
+      "type": "string",
+      "format": "date-time",
+      "title": "End Time",
+      "description": "Waktu selesai, RFC 3339 dengan zona waktu."
+     },
+     "hint_count": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Hint Count",
+      "default": 0
+     },
+     "saw_answer": {
+      "type": "boolean",
+      "title": "Saw Answer",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "correct",
+     "end_time"
+    ],
+    "title": "Event",
+    "description": "Satu jawaban yang sudah selesai."
+   },
+   "FieldError": {
+    "properties": {
+     "pointer": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pointer"
+     },
+     "parameter": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parameter"
+     },
+     "detail": {
+      "type": "string",
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "required": [
+     "detail"
+    ],
+    "title": "FieldError",
+    "description": "Letak dan penjelasan satu kesalahan masukan."
+   },
+   "Health": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "const": "ok",
+      "title": "Status"
+     },
+     "model": {
+      "type": "string",
+      "title": "Model"
+     }
+    },
+    "type": "object",
+    "required": [
+     "status",
+     "model"
+    ],
+    "title": "Health",
+    "description": "Tanda hidup."
+   },
+   "HistorySummary": {
+    "properties": {
+     "n_interactions": {
+      "type": "integer",
+      "title": "N Interactions"
+     },
+     "n_correct": {
+      "type": "integer",
+      "title": "N Correct"
+     },
+     "n_outside_bank": {
+      "type": "integer",
+      "title": "N Outside Bank",
+      "description": "Jawaban pada soal yang tidak dikenal model."
+     },
+     "last_interaction_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Interaction At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "n_interactions",
+     "n_correct",
+     "n_outside_bank",
+     "last_interaction_at"
+    ],
+    "title": "HistorySummary",
+    "description": "Ringkasan riwayat yang dikirim."
+   },
+   "Interaction": {
+    "properties": {
+     "problem_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Problem Id",
+      "description": "Soal dari bank soal model."
+     },
+     "skill_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Skill Ids"
+     },
+     "correct": {
+      "type": "boolean",
+      "title": "Correct",
+      "description": "Benar pada percobaan pertama tanpa bantuan."
+     },
+     "end_time": {
+      "type": "string",
+      "format": "date-time",
+      "title": "End Time",
+      "description": "Waktu selesai, RFC 3339 dengan zona waktu."
+     },
+     "hint_count": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Hint Count",
+      "default": 0
+     },
+     "saw_answer": {
+      "type": "boolean",
+      "title": "Saw Answer",
+      "default": false
+     },
+     "interaction_id": {
+      "type": "string",
+      "title": "Interaction Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "skill_ids",
+     "correct",
+     "end_time",
+     "interaction_id"
+    ],
+    "title": "Interaction",
+    "description": "Jawaban yang tersimpan."
+   },
+   "Interactions": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/Interaction"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "next_cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next Cursor",
+      "description": "Kirim sebagai `cursor`; kosong di halaman akhir."
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "next_cursor"
+    ],
+    "title": "Interactions",
+    "description": "Satu halaman riwayat, terbaru dulu."
+   },
+   "MasteryRequest": {
+    "properties": {
+     "history": {
+      "items": {
+       "$ref": "#/components/schemas/Event"
+      },
+      "type": "array",
+      "maxItems": 1000,
+      "title": "History"
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of",
+      "description": "Waktu acuan; bawaan = waktu jawaban terakhir."
+     },
+     "horizons_days": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "maxItems": 4,
+      "minItems": 1,
+      "title": "Horizons Days",
+      "description": "Hari setelah `as_of`, 0 sampai 14.",
+      "default": [
+       0,
+       7
+      ]
+     },
+     "practiced_only": {
+      "type": "boolean",
+      "title": "Practiced Only",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "history"
+    ],
+    "title": "MasteryRequest",
+    "description": "Riwayat satu siswa dan apa yang ingin diperkirakan.",
+    "examples": [
+     {
+      "as_of": "2026-03-12T15:00:00+07:00",
+      "history": [
+       {
+        "correct": false,
+        "end_time": "2026-03-10T08:05:00+07:00",
+        "hint_count": 1,
+        "skill_ids": [
+         1
+        ]
+       }
+      ],
+      "horizons_days": [
+       0,
+       7
+      ]
+     }
+    ]
+   },
+   "MasteryResponse": {
+    "properties": {
+     "model": {
+      "$ref": "#/components/schemas/ModelRef"
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     },
+     "student": {
+      "$ref": "#/components/schemas/HistorySummary"
+     },
+     "skills": {
+      "items": {
+       "$ref": "#/components/schemas/SkillEstimate"
+      },
+      "type": "array",
+      "title": "Skills"
+     }
+    },
+    "type": "object",
+    "required": [
+     "model",
+     "as_of",
+     "student",
+     "skills"
+    ],
+    "title": "MasteryResponse",
+    "description": "Perkiraan penguasaan satu siswa."
+   },
+   "ModelCard": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "sha256": {
+      "type": "string",
+      "title": "Sha256"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "target": {
+      "type": "string",
+      "title": "Target"
+     },
+     "n_skills": {
+      "type": "integer",
+      "title": "N Skills"
+     },
+     "n_items": {
+      "type": "integer",
+      "title": "N Items"
+     },
+     "default_horizons_days": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Default Horizons Days"
+     },
+     "max_horizon_days": {
+      "type": "integer",
+      "title": "Max Horizon Days"
+     },
+     "metrics": {
+      "additionalProperties": {
+       "additionalProperties": {
+        "type": "number"
+       },
+       "type": "object"
+      },
+      "type": "object",
+      "title": "Metrics",
+      "description": "Metrik per bagian data uji."
+     },
+     "limitations": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Limitations"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "sha256",
+     "created_at",
+     "target",
+     "n_skills",
+     "n_items",
+     "default_horizons_days",
+     "max_horizon_days",
+     "metrics",
+     "limitations"
+    ],
+    "title": "ModelCard",
+    "description": "Kartu model dari manifest."
+   },
+   "ModelRef": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "sha256": {
+      "type": "string",
+      "title": "Sha256"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "sha256"
+    ],
+    "title": "ModelRef",
+    "description": "Model yang menghasilkan angka, supaya tiap angka bisa dilacak."
+   },
+   "Problem": {
+    "properties": {
+     "type": {
+      "type": "string",
+      "title": "Type"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "status": {
+      "type": "integer",
+      "title": "Status"
+     },
+     "detail": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Detail"
+     },
+     "errors": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/FieldError"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errors"
+     }
+    },
+    "type": "object",
+    "required": [
+     "type",
+     "title",
+     "status"
+    ],
+    "title": "Problem",
+    "description": "Dokumen galat RFC 9457."
+   },
+   "Recommendation": {
+    "properties": {
+     "student_id": {
+      "type": "string",
+      "title": "Student Id"
+     },
+     "display_name": {
+      "type": "string",
+      "title": "Display Name"
+     },
+     "skill": {
+      "$ref": "#/components/schemas/SkillEstimate"
+     }
+    },
+    "type": "object",
+    "required": [
+     "student_id",
+     "display_name",
+     "skill"
+    ],
+    "title": "Recommendation",
+    "description": "Satu pasangan siswa–skill yang perlu diulang."
+   },
+   "Recommendations": {
+    "properties": {
+     "rule": {
+      "$ref": "#/components/schemas/ReviewRule"
+     },
+     "n_total": {
+      "type": "integer",
+      "title": "N Total",
+      "description": "Jumlah pasangan yang kena aturan, sebelum `limit`."
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/Recommendation"
+      },
+      "type": "array",
+      "title": "Items"
+     }
+    },
+    "type": "object",
+    "required": [
+     "rule",
+     "n_total",
+     "items"
+    ],
+    "title": "Recommendations",
+    "description": "Daftar ulang satu kelas."
+   },
+   "ReviewRule": {
+    "properties": {
+     "horizon_days": {
+      "type": "integer",
+      "title": "Horizon Days"
+     },
+     "below": {
+      "type": "number",
+      "title": "Below"
+     },
+     "basis": {
+      "type": "string",
+      "const": "practiced",
+      "title": "Basis"
+     }
+    },
+    "type": "object",
+    "required": [
+     "horizon_days",
+     "below",
+     "basis"
+    ],
+    "title": "ReviewRule",
+    "description": "Aturan yang menghasilkan daftar ulang, supaya bisa ditampilkan ke guru."
+   },
+   "SchoolClass": {
+    "properties": {
+     "class_id": {
+      "type": "string",
+      "title": "Class Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "synthetic": {
+      "type": "boolean",
+      "title": "Synthetic"
+     },
+     "n_students": {
+      "type": "integer",
+      "title": "N Students"
+     }
+    },
+    "type": "object",
+    "required": [
+     "class_id",
+     "name",
+     "synthetic",
+     "n_students"
+    ],
+    "title": "SchoolClass",
+    "description": "Satu kelas demo."
+   },
+   "Skill": {
+    "properties": {
+     "skill_id": {
+      "type": "integer",
+      "title": "Skill Id"
+     },
+     "node_code": {
+      "type": "string",
+      "title": "Node Code",
+      "description": "Kode standar CCSS."
+     },
+     "node_name": {
+      "type": "string",
+      "title": "Node Name"
+     },
+     "elemen": {
+      "type": "string",
+      "title": "Elemen",
+      "description": "Elemen Fase D (pemetaan asumsi)."
+     },
+     "has_estimate": {
+      "type": "boolean",
+      "title": "Has Estimate",
+      "description": "False bila model tidak mengenal soal skill ini."
+     }
+    },
+    "type": "object",
+    "required": [
+     "skill_id",
+     "node_code",
+     "node_name",
+     "elemen",
+     "has_estimate"
+    ],
+    "title": "Skill",
+    "description": "Satu skill di katalog."
+   },
+   "SkillEstimate": {
+    "properties": {
+     "skill_id": {
+      "type": "integer",
+      "title": "Skill Id"
+     },
+     "node_code": {
+      "type": "string",
+      "title": "Node Code"
+     },
+     "node_name": {
+      "type": "string",
+      "title": "Node Name"
+     },
+     "elemen": {
+      "type": "string",
+      "title": "Elemen"
+     },
+     "basis": {
+      "type": "string",
+      "enum": [
+       "practiced",
+       "prior_only",
+       "unavailable"
+      ],
+      "title": "Basis"
+     },
+     "n_practice": {
+      "type": "integer",
+      "title": "N Practice"
+     },
+     "n_correct": {
+      "type": "integer",
+      "title": "N Correct"
+     },
+     "last_practiced_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Practiced At"
+     },
+     "days_since_practice": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Days Since Practice"
+     },
+     "estimates": {
+      "items": {
+       "$ref": "#/components/schemas/Estimate"
+      },
+      "type": "array",
+      "title": "Estimates"
+     }
+    },
+    "type": "object",
+    "required": [
+     "skill_id",
+     "node_code",
+     "node_name",
+     "elemen",
+     "basis",
+     "n_practice",
+     "n_correct",
+     "last_practiced_at",
+     "days_since_practice",
+     "estimates"
+    ],
+    "title": "SkillEstimate",
+    "description": "Perkiraan satu skill beserta fakta mentah yang harus ditampilkan bersamanya."
+   },
+   "Skills": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/Skill"
+      },
+      "type": "array",
+      "title": "Items"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "title": "Skills",
+    "description": "Katalog skill."
+   },
+   "Student": {
+    "properties": {
+     "student_id": {
+      "type": "string",
+      "title": "Student Id"
+     },
+     "class_id": {
+      "type": "string",
+      "title": "Class Id"
+     },
+     "display_name": {
+      "type": "string",
+      "title": "Display Name"
+     },
+     "n_interactions": {
+      "type": "integer",
+      "title": "N Interactions"
+     },
+     "n_correct": {
+      "type": "integer",
+      "title": "N Correct"
+     },
+     "last_interaction_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Interaction At"
+     },
+     "n_skills_practiced": {
+      "type": "integer",
+      "title": "N Skills Practiced"
+     },
+     "mean_mastery": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mean Mastery",
+      "description": "Atas skill yang pernah dilatih, sekarang."
+     },
+     "n_review_skills": {
+      "type": "integer",
+      "title": "N Review Skills",
+      "description": "Skill yang kena aturan ulang bawaan."
+     },
+     "mastery_by_elemen": {
+      "items": {
+       "$ref": "#/components/schemas/ElemenSummary"
+      },
+      "type": "array",
+      "title": "Mastery By Elemen"
+     }
+    },
+    "type": "object",
+    "required": [
+     "student_id",
+     "class_id",
+     "display_name",
+     "n_interactions",
+     "n_correct",
+     "last_interaction_at",
+     "n_skills_practiced",
+     "mean_mastery",
+     "n_review_skills",
+     "mastery_by_elemen"
+    ],
+    "title": "Student",
+    "description": "Ringkasan satu siswa demo."
+   },
+   "Students": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/Student"
+      },
+      "type": "array",
+      "title": "Items"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "title": "Students",
+    "description": "Daftar siswa satu kelas."
+   }
+  }
+ }
+}

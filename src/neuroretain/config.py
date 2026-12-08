@@ -87,3 +87,11 @@ SKILL_GAP_LABELS = (
     "30–90 hari",
     "> 90 hari",
 )
+
+# API demo. Horizon di atas dua minggu ditolak karena evaluasi tidak mendukungnya
+# (notebook 05 bagian 5); ambang ulang 0,5 adalah asumsi dari simulasi notebook 07.
+API_DEFAULT_HORIZONS_DAYS = (0, 7)
+API_MAX_HORIZON_DAYS = 14
+API_MAX_HISTORY = 1000
+REVIEW_BELOW = 0.5
+DEMO_STUDENTS = 30
