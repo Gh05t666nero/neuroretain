@@ -322,7 +322,8 @@ def test_demo_web_is_served_and_needs_no_internet(client):
         "vendor/theme.css",
     ):  # material.js hanya memuat URL di komentar lisensi
         assert "://" not in client.get(f"/{own}").text, own
-    assert client.get("/vendor/roboto-latin.woff2").status_code == 200
+    fonts = re.findall(r"url\(([^)]+)\)", client.get("/vendor/theme.css").text)
+    assert fonts and all(client.get(f"/vendor/{font}").status_code == 200 for font in fonts)
     assert client.get("/v1/health").status_code == 200  # berkas statis tidak menutupi API
     assert client.get("/docs").status_code == 200
 

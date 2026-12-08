@@ -726,7 +726,7 @@ def create_app(
         class_id: str,
         horizon_days: int = config.API_DEFAULT_HORIZONS_DAYS[-1],
         below: Annotated[float, Query(gt=0, le=1)] = config.REVIEW_BELOW,
-        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 50,
     ) -> Recommendations:
         check_class(class_id)
         return recommend(svc, list(svc.students), horizon_days, below, limit)

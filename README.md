@@ -101,12 +101,13 @@ Server yang sama menyajikan demo di `http://127.0.0.1:8000/`. Tidak ada langkah 
 
 | Peran | Alur |
 |---|---|
-| Guru | **Kelas**: peta siswa × elemen Fase D, cari dan urutkan, pilih siswa untuk rincian per skill dan riwayatnya. **Perlu diulang**: pasangan siswa–skill di bawah ambang, dengan pilihan horizon dan ambang |
-| Siswa | Pilih nama samaran, lihat skill yang disarankan diulang, berlatih soal pilihan ganda, lalu lihat perkiraan sebelum dan sesudahnya |
+| Guru | **Kelas**: perkiraan rata-rata kelas, lima skill yang paling banyak perlu diulang, dan peta siswa × elemen Fase D; cari, urutkan, lalu pilih siswa untuk rincian per skill dan riwayatnya. **Perlu diulang**: pasangan siswa–skill di bawah ambang, dengan pilihan horizon dan ambang |
+| Siswa | Pilih nama samaran, lihat skill yang disarankan diulang beserta saran mulai dari mana, berlatih soal pilihan ganda, lalu lihat perkiraan sebelum dan sesudahnya |
 | Dosen | **Model**: metrik uji, cara membaca angka, keterbatasan, sumber data |
 
-- Tampilan memakai Material Design 3 lewat [Material Web](https://github.com/material-components/material-web) 2.5.0 (komponen resmi Google) dengan templat Lit. Tata letaknya mengikuti pedoman Material: rel navigasi yang menjadi bilah bawah di layar sempit, dan dua panel (daftar dan rincian) yang menjadi satu panel di layar sedang.
-- `web/vendor/` adalah hasil bangun, jangan disunting: `material.js` (Material Web dan Lit, Apache-2.0 dan BSD-3-Clause; ikon Material Symbols, Apache-2.0), `theme.css` (peran warna terang dan gelap dari satu warna sumber), dan fon Roboto (OFL-1.1). Membuat ulang: `cd tools/web-vendor && npm install --ignore-scripts && npm run build`.
+- Tampilan memakai Material Design 3 lewat [Material Web](https://github.com/material-components/material-web) 2.5.0 (komponen resmi Google) dengan templat Lit. Tata letaknya mengikuti pedoman Material dan situs Material buatan Google yang dijadikan patokan (situs pedoman M3, Google Fonts, Google Trends): rel navigasi yang menjadi bilah bawah di layar sempit, isi di wadah bersudut besar di atas latar bertinta, saringan berupa chip, dan dua panel (daftar dan rincian) yang menjadi satu panel di layar sedang.
+- Semua perkiraan memakai satu skala warna lima tingkat, satu rona, makin gelap makin tinggi; angkanya selalu tertulis di dalam selnya, jadi warna tidak pernah menjadi satu-satunya pembawa informasi.
+- `web/vendor/` adalah hasil bangun, jangan disunting: `material.js` (Material Web dan Lit, Apache-2.0 dan BSD-3-Clause; ikon Material Symbols, Apache-2.0), `theme.css` (peran warna terang dan gelap yang diturunkan dari satu warna sumber, hijau papan tulis), serta fon Roboto dan Google Sans Flex (keduanya OFL-1.1). Membuat ulang: `cd tools/web-vendor && npm install --ignore-scripts && npm run build`.
 - **Soal latihan memakai teks soal asli dataset.** Teks itu dibaca dari `data/raw/` saat server menyala dan hanya dikirim ke peramban di mesin yang sama; tidak masuk git, kontrak API, log, atau pengujian. Menayangkan layar latihan kepada orang di luar kelompok, atau merekamnya, berarti teks soal keluar dari lingkup itu dan perlu keputusan kelompok. Untuk demo tanpa teks asli, arahkan `NEURORETAIN_PROBLEMS_CSV` ke berkas soal buatan sendiri dengan kolom yang sama.
 - Yang dipakai hanya soal pilihan ganda satu jawaban, bagian pertama, tanpa gambar, tabel, rumus, atau tautan (204 soal untuk 82 skill). Skill lain tetap tampil, tetapi tombol latihannya nonaktif.
 - Tanpa login dan tanpa penyimpanan: jawaban latihan hilang saat server dimatikan.
