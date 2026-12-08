@@ -1,0 +1,46 @@
+prefix,elemen,fase,alasan
+2.MD,Pengukuran,A-C,Pengukuran panjang di kelas awal; prasyarat Fase D
+3.MD,Pengukuran,A-C,"Luas, keliling, dan satuan ukur; prasyarat Fase D"
+3.MD.B.3,Analisis Data dan Peluang,A-C,Diagram gambar dan diagram batang; prasyarat Fase D
+3.NF,Bilangan,A-C,Pecahan dasar; prasyarat Fase D
+3.OA,Bilangan,A-C,"Domain OA kelas 3 berisi perkalian dan pembagian, yang di CP masuk operasi bilangan"
+4.G,Geometri,A-C,"Garis, sudut, dan klasifikasi bangun datar; prasyarat Fase D"
+4.MD,Pengukuran,A-C,Konversi satuan dan luas persegi panjang; prasyarat Fase D
+4.NBT,Bilangan,A-C,Nilai tempat dan operasi bilangan cacah; prasyarat Fase D
+4.NF,Bilangan,A-C,Pecahan dan desimal; prasyarat Fase D
+4.OA,Bilangan,A-C,Faktor dan kelipatan; prasyarat Fase D
+5.G,Geometri,A-C,Bidang koordinat kuadran pertama dan klasifikasi bangun; prasyarat Fase D
+5.MD,Pengukuran,A-C,Volume dan konversi satuan; prasyarat Fase D
+5.MD.B.2,Analisis Data dan Peluang,A-C,Diagram garis bilangan untuk data pecahan; prasyarat Fase D
+5.NBT,Bilangan,A-C,Desimal dan operasi bilangan cacah; prasyarat Fase D
+5.NF,Bilangan,A-C,Operasi pecahan; prasyarat Fase D
+5.OA,Aljabar,A-C,Menulis dan menafsirkan ekspresi numerik; awal dari bentuk aljabar
+6.RP,Bilangan,D,"CP Fase D menaruh rasio (skala, proporsi, laju perubahan) di elemen Bilangan"
+7.RP,Bilangan,D,"Rasio dan proporsi ada di Bilangan; grafik dan persamaan y = kx (7.RP.A.2) juga menyentuh Aljabar, jadi ini keputusan penilaian"
+6.NS,Bilangan,D,"Bilangan bulat, rasional, dan garis bilangan"
+6.NS.A,Bilangan,A-C,Pembagian pecahan; di Indonesia sebagian besar prasyarat dari Fase C
+6.NS.B,Bilangan,A-C,"Operasi desimal, FPB, dan KPK; faktorisasi prima tidak lagi disebut di CP Fase D 2025"
+7.NS,Bilangan,D,Operasi bilangan rasional
+8.NS,Bilangan,D,"Bilangan irasional; CP 2025 memperkenalkannya lewat teorema Pythagoras di Geometri, jadi ini keputusan penilaian"
+6.EE,Aljabar,D,"Bentuk aljabar, persamaan, dan pertidaksamaan satu variabel"
+6.EE.A.1,Bilangan,D,Bilangan berpangkat bulat disebut di elemen Bilangan
+7.EE,Aljabar,D,"Bentuk aljabar ekuivalen, persamaan, dan pertidaksamaan linear"
+8.EE.A,Bilangan,D,"Pangkat, akar, dan notasi ilmiah disebut di elemen Bilangan"
+8.EE.B,Aljabar,D,Kemiringan dan grafik hubungan proporsional; kemiringan tidak disebut eksplisit di CP sehingga ini keputusan penilaian
+8.EE.C,Aljabar,D,Persamaan linear satu variabel dan sistem persamaan linear dua variabel
+8.F,Aljabar,D,"Relasi dan fungsi, fungsi linear dan nonlinear"
+6.G,Pengukuran,D,Luas dan volume; luas poligon sebagian prasyarat dari sekolah dasar
+6.G.A.3,Geometri,D,Poligon di bidang koordinat
+6.G.A.4,Geometri,D,Jaring-jaring bangun ruang disebut di Geometri; bagian luas permukaannya milik Pengukuran
+7.G.A,Geometri,D,"Melukis bangun dan irisan bangun ruang; tidak disebut eksplisit di CP, keputusan penilaian"
+7.G.A.1,Bilangan,D,"Gambar berskala; CP menyebut skala di Bilangan, tetapi perubahan proporsional pada luas ada di Pengukuran, jadi ini keputusan penilaian"
+7.G.B.4,Pengukuran,D,Keliling dan luas lingkaran
+7.G.B.5,Geometri,D,Hubungan antarsudut
+7.G.B.6,Pengukuran,D,"Luas, volume, dan luas permukaan"
+8.G.A,Geometri,D,"Transformasi, kekongruenan, dan kesebangunan"
+8.G.B,Geometri,D,Teorema Pythagoras dan jarak dua titik
+8.G.C,Pengukuran,D,"Volume tabung, kerucut, dan bola"
+6.SP,Analisis Data dan Peluang,D,"Pertanyaan statistik dan ukuran pemusatan; simpangan rata-rata, jangkauan interkuartil, dan diagram kotak tidak ada di Fase D"
+7.SP,Analisis Data dan Peluang,D,"Sampel, perbandingan dua kelompok, dan peluang kejadian sederhana"
+7.SP.C.8,Analisis Data dan Peluang,E,Peluang kejadian majemuk; menurut salinan CP Fase E (belum dicek ke dokumen resmi)
+8.SP,Analisis Data dan Peluang,E,"Data bivariat dan diagram pencar; menurut salinan CP Fase E (belum dicek ke dokumen resmi)"
