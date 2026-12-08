@@ -30,6 +30,7 @@ ROW_FEATURES = (
     "prev_saw_answer",
     "total_hint",
     "total_saw_answer",
+    "skill_gap_strict",
 )
 
 # Fitur tabular kumulatif per tingkat informasi (lihat config.FEATURE_LEVELS).
@@ -176,6 +177,10 @@ class StudentState:
             reference = time if gap >= SESSION_GAP else self.last_time
         gaps = [reference - self.skill_last[s] for s in skills if s in self.skill_last]
         skill_gap = 1 + bisect_right(SKILL_EDGES, max(min(gaps), 0.0)) if gaps else 0
+        # Kontrol saja (bukan input model): jeda skill yang sama sekali tidak memakai
+        # waktu selesai soal ini, untuk mengukur sisa rembesan pada skill_gap.
+        strict = [self.last_time - self.skill_last[s] for s in skills if s in self.skill_last]
+        skill_gap_strict = 1 + bisect_right(SKILL_EDGES, max(min(strict), 0.0)) if strict else 0
         n = max(len(skills), 1)
         recent = self.recent
         return (
@@ -191,6 +196,7 @@ class StudentState:
             self.prev_saw_answer,
             self.total_hint,
             self.total_saw_answer,
+            skill_gap_strict,
         )
 
     def update(self, skills, correct: int, hint_count: int, saw_answer: int, time: float) -> None:
@@ -230,9 +236,10 @@ def count_bucket(attempts):
 def build_feature_table(interactions, encoding: Encoding):
     """Add every row-level feature to split interactions (sorted by student, time).
 
-    Also adds two columns that exist only to demonstrate leakage and are never
-    model inputs: ``leaky_gap_seconds`` (difference of the target's own end
-    time) and ``lag_gap`` (the previous step's session-gap bucket).
+    Also carries columns that exist only to demonstrate or bound leakage and
+    are never model inputs: ``leaky_gap_seconds`` (difference of the target's
+    own end time), ``lag_gap`` (the previous step's session-gap bucket) and
+    ``skill_gap_strict`` (skill gap that never uses the target's end time).
     """
     index_of = {p: i + 1 for i, p in enumerate(encoding.problem_ids)}
     df = interactions.copy()
@@ -254,7 +261,7 @@ def build_feature_table(interactions, encoding: Encoding):
     for column, name in enumerate(ROW_FEATURES):
         df[name] = features[:, column]
     df[["recent5", "recent20"]] = df[["recent5", "recent20"]].fillna(encoding.global_mean)
-    for name in ("session_gap", "skill_gap", "prev_hint", "prev_saw_answer"):
+    for name in ("session_gap", "skill_gap", "skill_gap_strict", "prev_hint", "prev_saw_answer"):
         df[name] = df[name].astype("int8")
 
     item = df["item"].to_numpy()

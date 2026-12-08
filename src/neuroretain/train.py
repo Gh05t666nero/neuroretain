@@ -32,6 +32,16 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def arrays_sha256(arrays) -> str:
+    """Return a SHA-256 of array contents (stable across re-saves, unlike the file hash)."""
+    digest = hashlib.sha256()
+    for name in sorted(arrays):
+        value = np.ascontiguousarray(arrays[name])
+        digest.update(f"{name}|{value.dtype}|{value.shape}|".encode())
+        digest.update(value.tobytes())
+    return digest.hexdigest()
+
+
 def network_inputs(net: keras.Model, arrays: dict, rows) -> dict[str, np.ndarray]:
     """Select the arrays a network needs, trimmed to its information level."""
     inputs = {}
@@ -138,7 +148,7 @@ def main() -> None:
     args = parser.parse_args()
 
     arrays = dict(np.load(args.data))
-    provenance = {"code_version": args.code_version, "data_sha256": file_sha256(args.data)}
+    provenance = {"code_version": args.code_version, "data_sha256": arrays_sha256(arrays)}
     runs = json.loads(args.runs.read_text())
     for number, run in enumerate(runs, start=1):
         out_dir = args.out / run["name"]

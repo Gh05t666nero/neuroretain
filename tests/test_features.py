@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 from conftest import make_raw, run_pipeline
 
 from neuroretain import config
@@ -49,6 +50,13 @@ def test_hand_computed_counters_and_gaps():
     assert list(out[:, F["total_correct"]]) == [0, 1, 1, 2, 2]
     assert list(out[:, F["prev_hint"]]) == [0, 0, 2, 0, config.MAX_HINT_COUNT]
     assert list(out[:, F["prev_saw_answer"]]) == [0, 0, 1, 0, 0]
+    assert list(out[:, F["skill_gap_strict"]]) == [
+        0,
+        0,
+        1,
+        1,
+        1,
+    ]  # acuan selalu akhir baris sebelumnya
     assert np.isnan(out[0, F["recent5"]]) and out[4, F["recent5"]] == 0.5
 
 
@@ -79,15 +87,54 @@ def test_time_on_task_within_a_session_does_not_move_the_gap_features():
         assert base[2, F[name]] == shifted[2, F[name]]
 
 
-def test_encoding_is_fitted_on_training_rows_only(pipeline):
-    split = pipeline["split"].copy()
-    other = split["split"] != "train"
-    split.loc[other, "correct"] = 1 - split.loc[other, "correct"]
-    refit = fit_encoding(
-        split[split["split"] == "train"], pipeline["items"], pipeline["item_skills"]
+def test_statistics_ignore_held_out_labels_through_the_whole_pipeline(raw, pipeline):
+    interactions, problems, skills = (frame.copy() for frame in raw)
+    # ID samaran = permutasi ber-seed atas user_id terurut (lihat clean_interactions)
+    usable = interactions.dropna(subset=["end_time", "discrete_score"])
+    users = np.sort(usable["user_id"].unique())
+    pseudonym = dict(
+        zip(users, np.random.default_rng(config.SEED).permutation(len(users)), strict=True)
     )
+    table = pipeline["table"]
+    train_students = set(table.loc[table["split"] == "train", "student"])
+    held_out = ~interactions["user_id"].map(pseudonym).isin(train_students)
+    assert 0 < held_out.sum() < len(interactions)
+    interactions.loc[held_out, "discrete_score"] = 1 - interactions.loc[held_out, "discrete_score"]
+    interactions.loc[held_out, "hint_count"] = 3
+    changed = run_pipeline((interactions, problems, skills))
     for name, values in pipeline["encoding"].to_arrays().items():
-        np.testing.assert_array_equal(values, refit.to_arrays()[name])
+        np.testing.assert_array_equal(values, changed["encoding"].to_arrays()[name])
+    train = table["split"] == "train"
+    pd.testing.assert_frame_equal(table[train], changed["table"][train])
+    assert not table[~train]["correct"].equals(changed["table"][~train]["correct"])
+
+
+def test_saved_encoding_matches_a_train_only_refit_on_the_real_data():
+    if not (config.PROCESSED_DIR / "encoding.npz").exists():
+        pytest.skip("data olahan tidak ada di mesin ini")
+    table = pd.read_parquet(
+        config.PROCESSED_DIR / "features.parquet", columns=["split", "problem_id", "correct"]
+    )
+    refit = fit_encoding(
+        table[table["split"] == "train"],
+        pd.read_parquet(config.INTERIM_DIR / "items.parquet"),
+        pd.read_parquet(config.INTERIM_DIR / "item_skills.parquet"),
+    )
+    saved = np.load(config.PROCESSED_DIR / "encoding.npz")
+    for name, values in refit.to_arrays().items():
+        np.testing.assert_array_equal(values, saved[name])
+
+
+def test_strict_skill_gap_never_uses_the_target_end_time():
+    time = np.array([0.0, 100, 200, 300])
+    item = np.array([1, 2, 1, 1])
+    zeros = np.zeros(4, dtype=int)
+    base = encode_student(time, item, zeros, zeros, zeros, tiny_encoding())
+    late = time.copy()
+    late[3] += 40 * HOUR  # soal terakhir baru selesai 40 jam kemudian
+    moved = encode_student(late, item, zeros, zeros, zeros, tiny_encoding())
+    assert base[3, F["skill_gap_strict"]] == moved[3, F["skill_gap_strict"]]
+    assert base[3, F["skill_gap"]] != moved[3, F["skill_gap"]]  # sisa rembesan yang diketahui
 
 
 def test_unseen_items_fall_back_to_their_skill_difficulty(pipeline):
@@ -151,6 +198,21 @@ def test_sequences_shift_history_by_one_step(pipeline):
         now = table.iloc[rows[s, :length]]
         np.testing.assert_array_equal(seq["q_cat"][s, :length, 1], now["skill_gap"])
         np.testing.assert_array_equal(seq["q_skills"][s, :length], enc.item_skills[now["item"]])
+
+
+def test_every_history_array_is_the_previous_step_for_all_students(pipeline):
+    seq, enc = pipeline["sequences"], pipeline["encoding"]
+    valid = seq["weight"][:, 1:] > 0
+    previous_y = seq["y"][:, :-1].astype(int)
+    np.testing.assert_array_equal(seq["h_num"][:, 1:, :2][valid], seq["q_num"][:, :-1][valid])
+    np.testing.assert_array_equal(seq["h_gap"][:, 1:][valid], seq["q_cat"][:, :-1, 0][valid])
+    expected_item = seq["q_item"][:, :-1] + (enc.n_items + 1) * previous_y
+    np.testing.assert_array_equal(seq["h_item"][:, 1:][valid], expected_item[valid])
+    skills = seq["q_skills"][:, :-1]
+    expected = np.where(skills > 0, skills + enc.n_skills * previous_y[..., None], 0)
+    np.testing.assert_array_equal(seq["h_inter"][:, 1:][valid], expected[valid])
+    for name in ("h_inter", "h_num", "h_gap", "h_item"):
+        assert not seq[name][:, 0].any()
 
 
 def test_count_bucket():

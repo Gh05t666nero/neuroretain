@@ -11,7 +11,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from neuroretain import config
 
-CATEGORICAL_FEATURES = ("session_gap", "skill_gap")
+CATEGORICAL_FEATURES = ("session_gap", "skill_gap", "lag_gap", "skill_gap_strict")
 RNN_CELLS = {"simple_rnn": layers.SimpleRNN, "lstm": layers.LSTM, "gru": layers.GRU}
 
 

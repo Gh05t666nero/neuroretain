@@ -45,7 +45,7 @@ def trained(pipeline, tmp_path_factory):
 )
 def test_prediction_at_t_cannot_see_inputs_after_t(pipeline, options):
     arrays = arrays_of(pipeline)
-    net, _ = build_networks(
+    net, infer_net = build_networks(
         arrays["n_skills"],
         arrays["n_items"],
         hidden=16,
@@ -64,6 +64,24 @@ def test_prediction_at_t_cannot_see_inputs_after_t(pipeline, options):
     np.testing.assert_allclose(base[:, : t + 1], after[:, : t + 1], atol=1e-6)
     assert not np.allclose(base[:, t + 1 :], after[:, t + 1 :])
 
+    # Kueri di posisi lain tidak boleh memengaruhi prediksi posisi t.
+    other = {name: values.copy() for name, values in x.items()}
+    for name, values in other.items():
+        if name.startswith("q_"):
+            keep = values[:, t].copy()
+            values[:] = np.roll(values, 1, axis=0)
+            values[:, t] = keep
+    np.testing.assert_allclose(base[:, t], net.predict(other, verbose=0)[:, t], atol=1e-6)
+
+    # Jaringan inferensi (riwayat sampai t, satu kueri) = jaringan latih di posisi t.
+    if infer_net is not None:
+        single = {
+            name: values[:, : t + 1] if name.startswith("h_") else values[:, t : t + 1]
+            for name, values in x.items()
+        }
+        twin = infer_net.predict(single, verbose=0)[:, 0]
+        np.testing.assert_allclose(base[:, t, 0], twin, atol=1e-6)
+
 
 def test_monotone_head_never_rises_with_the_skill_gap(pipeline):
     arrays = arrays_of(pipeline)
@@ -79,6 +97,22 @@ def test_monotone_head_never_rises_with_the_skill_gap(pipeline):
         if previous is not None:
             assert (p <= previous + 1e-7).all()
         previous = p
+
+
+def test_test_rows_cannot_change_the_trained_model(pipeline, trained, tmp_path):
+    arrays = {name: np.array(values) for name, values in arrays_of(pipeline).items()}
+    test_rows = np.flatnonzero(np.isin(arrays["split"], ["test", "test_future"]))
+    rng = np.random.default_rng(0)
+    for name in ("y", "h_inter", "h_num", "h_gap", "q_skills", "q_num", "q_cat"):
+        arrays[name][test_rows] = rng.permutation(arrays[name][test_rows], axis=1)
+    record = train_run(
+        {**FAST, "level": "time"}, arrays, tmp_path, {"code_version": "t", "data_sha256": "t"}
+    )
+    assert record["metrics"] == trained[1]["metrics"]
+    np.testing.assert_array_equal(
+        np.load(tmp_path / "predictions.npz")["val_p"],
+        np.load(trained[0] / "predictions.npz")["val_p"],
+    )
 
 
 def test_run_record_and_weights_reload(pipeline, trained):
@@ -163,6 +197,13 @@ def test_inference_encoding_reproduces_the_training_arrays(pipeline, exported):
         arrays, _ = predictor.encode_history(history_of(pipeline, int(seq["student"][s]), length))
         for name in ("h_inter", "h_num", "h_gap"):
             np.testing.assert_allclose(arrays[name][0, :length], seq[name][s, :length], atol=1e-6)
+        # Posisi terakhir (yang dibaca jaringan inferensi) = interaksi terakhir siswa.
+        enc, y = pipeline["encoding"], int(seq["y"][s, length - 1])
+        skills = seq["q_skills"][s, length - 1]
+        expected = np.where(skills > 0, skills + enc.n_skills * y, 0)
+        np.testing.assert_array_equal(arrays["h_inter"][0, length], expected)
+        np.testing.assert_allclose(arrays["h_num"][0, length, :2], seq["q_num"][s, length - 1])
+        assert arrays["h_gap"][0, length] == seq["q_cat"][s, length - 1, 0]
 
 
 def test_predict_mastery_end_to_end(pipeline, exported):
