@@ -214,7 +214,13 @@ def test_predict_mastery_end_to_end(pipeline, exported):
     assert len(result) == pipeline["encoding"].n_skills
     for skill in result:
         assert set(skill["mastery"]) == {str(d) for d in config.HORIZONS_DAYS}
-        assert all(0 < p < 1 for p in skill["mastery"].values())
+        skill_index = predictor.skill_index
+        in_bank = any(
+            not item["unseen"] and skill_index[skill["skill_id"]] in item["skill_indices"]
+            for item in predictor.manifest["items"]
+        )
+        values = skill["mastery"].values()
+        assert all(0 < p < 1 for p in values) if in_bank else all(p is None for p in values)
     assert sum(skill["n_practice"] > 0 for skill in result) > 0
     assert predictor.predict_mastery(history[::-1]) == result  # urutan masukan tidak penting
     assert len(predictor.predict_mastery([])) == len(result)  # siswa baru tanpa riwayat

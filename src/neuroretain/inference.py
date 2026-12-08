@@ -99,7 +99,8 @@ class Predictor:
         Returns:
             One dict per skill: identifiers, ``n_practice``,
             ``days_since_practice`` and ``mastery`` (horizon -> probability of
-            a correct first attempt, averaged over the skill's known items).
+            a correct first attempt, averaged over the skill's known items;
+            ``None`` when the item bank has no train-seen item for the skill).
             A skill with ``n_practice == 0`` has only a prior estimate.
         """
         arrays, state = self.encode_history(history)
@@ -129,6 +130,7 @@ class Predictor:
                 np.add.at(total, q_skills[:, slot], p)
                 np.add.at(count, q_skills[:, slot], 1)
             mastery[h] = total / np.maximum(count, 1)
+        known = count > 0  # skill tanpa soal dikenal tidak punya perkiraan
 
         result = []
         for skill in self.skills:
@@ -139,7 +141,10 @@ class Predictor:
                     **{key: skill[key] for key in ("skill_id", "node_code", "node_name", "elemen")},
                     "n_practice": state.skill_attempts.get(k, 0),
                     "days_since_practice": None if last is None else (now - last) / DAY,
-                    "mastery": {str(d): float(mastery[h, k]) for h, d in enumerate(horizons_days)},
+                    "mastery": {
+                        str(d): float(mastery[h, k]) if known[k] else None
+                        for h, d in enumerate(horizons_days)
+                    },
                 }
             )
         return result

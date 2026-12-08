@@ -1,0 +1,123 @@
+# neuroretain
+
+Sistem *knowledge tracing* untuk matematika SMP: dari riwayat jawaban seorang siswa, model memperkirakan peluang ia menjawab benar pada tiap keterampilan (skill), sekarang dan beberapa hari ke depan, supaya guru tahu siapa perlu mengulang apa.
+
+Repo ini memuat tahap **model**: riset, pembersihan data, pelatihan, evaluasi, dan ekspor. Lapisan web belum dibuat; yang disediakan untuknya adalah satu berkas model, satu manifest, dan satu fungsi inferensi.
+
+## Hasil
+
+Data: FoundationalASSIST (Worden dkk., 2026, arXiv:2602.00070), 1,7 juta jawaban dari 5.000 siswa kelas 6–8 di Amerika Serikat, 224 skill, 3.368 soal. Siswa tidak pernah muncul di lebih dari satu bagian data.
+
+| Model | AUC, siswa baru di masa yang sama | AUC, siswa baru di periode tak terlihat |
+|---|---|---|
+| Rata-rata per soal | 0,703 | 0,682 |
+| Regresi logistik dua fitur (lantai) | 0,783 | 0,763 |
+| Gradient boosting, informasi lengkap | 0,807 | 0,782 |
+| **GRU, informasi lengkap (model akhir)** | **0,816** (selang 95%: 0,809–0,822) | **0,788** (0,783–0,793) |
+
+- Akurasi model akhir 74,8% lawan 61,3% bila selalu menebak "benar"; macro-F1 0,735.
+- Peluangnya meleset rata-rata 0,3 poin persentase pada masa yang sama dan 1,2 poin pada periode tak terlihat.
+- Yang paling menentukan adalah kesulitan soal (+0,031 AUC). Fitur waktu dan riwayat bantuan menambah +0,004. GRU mengungguli LSTM dan SimpleRNN; atensi dan embedding ID soal tidak membantu.
+- **Tentang retensi:** data hanya mendukung pernyataan rata-rata bahwa peluang benar sekitar 2 poin lebih rendah setelah satu sampai dua minggu tanpa berlatih. Kurva pudar per siswa dan pernyataan tentang jeda di atas dua minggu tidak didukung data (notebook 05 bagian 5).
+- Model diekspor ke ONNX dan terbukti menghasilkan angka yang sama dengan model yang dinilai.
+
+Semua angka di atas berasal dari `notebooks/05_evaluation_and_retention.ipynb` dan tersimpan di `models/evaluation.json`.
+
+## Isi repo
+
+| Letak | Isi |
+|---|---|
+| `notebooks/01_data_audit.ipynb` | Audit data mentah dan uji kebocoran lewat jeda waktu |
+| `notebooks/02_cleaning_and_features.ipynb` | Pembersihan, pembagian data, fitur, pemetaan CCSS ke elemen Fase D |
+| `notebooks/03_classical_baselines.ipynb` | Lantai naif, regresi logistik, random forest, gradient boosting |
+| `notebooks/04_sequence_models.ipynb` | SimpleRNN, LSTM, GRU, atensi; pemilihan model dari data validasi |
+| `notebooks/05_evaluation_and_retention.ipynb` | Evaluasi uji, bootstrap, kalibrasi, irisan, pembacaan retensi |
+| `notebooks/06_export_and_inference.ipynb` | Ekspor ONNX, uji kesetaraan, contoh pemakaian antarmuka inferensi |
+| `notebooks/07_intelligent_system_analysis.ipynb` | Analisis sistem cerdas: lima elemen, tujuan berlapis, stok–aliran |
+| `src/neuroretain/` | Paket: `config` (path, seed, hyperparameter), `data`, `splits`, `features`, `models`, `train`, `evaluate`, `export`, `inference`, `plots` |
+| `src/neuroretain/resources/ccss_to_fase_d.csv` | Tabel asumsi pemetaan CCSS ke elemen Fase D, dengan alasan per baris |
+| `scripts/` | `make_runs.py` (daftar run pelatihan) dan `colab_train.py` (dijalankan di VM Colab) |
+| `tests/` | Pengujian encoding urutan, pembagian data, jendela fitur, jeda, kebocoran, kesetaraan ONNX, dan pemindai keluaran notebook |
+| `reports/figures/` | Gambar untuk laporan dan presentasi (hanya agregat) |
+| `data/`, `models/`, `docs/` | **Tidak masuk git** (lihat aturan data) |
+
+## Memakai model
+
+```python
+from neuroretain.inference import Predictor
+
+predictor = Predictor("models/neuroretain-v1")
+hasil = predictor.predict_mastery(
+    [
+        {"problem_id": 123, "correct": 1, "end_time": "2026-03-10T08:00:00"},
+        {"skill_ids": [45], "correct": 0, "end_time": "2026-03-10T08:05:00", "hint_count": 1},
+    ],
+    horizons_days=(0, 1, 7),
+)
+```
+
+Hasilnya satu entri per skill: pengenal skill, elemen Fase D, jumlah latihan, hari sejak latihan terakhir, dan peluang benar terkalibrasi untuk tiap horizon. Inferensi hanya membutuhkan NumPy dan ONNX Runtime. Lapisan web yang tidak memakai Python bisa menjalankan `model.onnx` langsung; semua aturan pengisian input ada di `manifest.json`.
+
+Tiga hal yang perlu diketahui perancang antarmuka (rinciannya di notebook 05 dan 06):
+
+1. Perkiraan per skill banyak dipengaruhi performa umum terakhir siswa. Tampilkan bersama jumlah latihan, jumlah benar, dan kapan terakhir dilatih.
+2. Horizon di atas tujuh hari jangan ditampilkan sebagai kurva pudar.
+3. Skill tanpa soal yang dikenal data latih mengembalikan `None`.
+
+## Menjalankan ulang
+
+Prasyarat: [uv](https://docs.astral.sh/uv/), akses ke dataset di Hugging Face, dan (untuk melatih jaringan) Google Colab.
+
+```
+uv sync --all-extras
+hf download ASSISTments/FoundationalASSIST --repo-type dataset --local-dir data/raw/foundational_assist
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+```
+
+Notebook dijalankan berurutan dari 01 sampai 07, misalnya:
+
+```
+uv run jupyter nbconvert --to notebook --execute --inplace notebooks/01_data_audit.ipynb
+```
+
+Notebook 01–03 menghitung semuanya di mesin lokal. Notebook 04–07 membaca hasil pelatihan dari `models/runs/`; pelatihannya sendiri dilakukan di Colab (GPU T4, sekitar 40 menit untuk 27 run):
+
+```
+uv build --wheel
+uv run python scripts/make_runs.py 1 > runs.json
+# Unggah wheel dari dist/, data/processed/sequences.npz, dan runs.json ke /content/in di VM, lalu di VM:
+python colab_train.py <versi-kode>
+# Ambil /content/out ke models/runs/, jalankan notebook 04 sampai bagian 4 untuk memilih konfigurasi, lalu:
+uv run python scripts/make_runs.py 2 --cell gru --hidden 128 --dropout 0.2 > runs.json
+# Unggah runs.json yang baru, jalankan lagi colab_train.py, ambil hasilnya, matikan VM.
+```
+
+Pelatihan bisa dilanjutkan bila terputus: run yang sudah punya `run.json` dilewati dan run yang terpotong melanjutkan dari *checkpoint*. Tiap run meninggalkan `run.json` (konfigurasi, versi kode, hash data, metrik, riwayat pelatihan). Versi Python dan pustaka dikunci sama dengan runtime Colab (`pyproject.toml`, `uv.lock`), dan `colab_train.py` berhenti bila versinya berbeda.
+
+## Aturan data
+
+Dataset berlisensi CC BY-NC 4.0 dan terikat perjanjian penggunaan data.
+
+- `data/` dan `models/` tinggal di mesin masing-masing dan tidak masuk git. `docs/` (materi kuliah) juga tidak, karena memuat data pribadi.
+- Isi `data/raw/` tidak diubah setelah diunduh. Kode pihak ketiga di dalamnya tidak dijalankan.
+- Kolom teks soal dan teks jawaban tidak pernah dimuat. Keluaran notebook, gambar, dan log hanya memuat agregat dan ID samaran; `tests/test_notebook_outputs.py` memindai keluaran notebook terhadap teks mentah.
+- Ke Colab hanya dikirim `sequences.npz`, yaitu array angka tanpa teks. Tidak ada token Hugging Face di VM dan tidak ada salinan ke Google Drive.
+- Hanya untuk keperluan non-komersial; data dihapus setelah penelitian selesai; tidak dipakai untuk mengenali ulang siswa.
+
+## Keterbatasan
+
+- **Bukti konsep.** Data berasal dari siswa Amerika dengan standar CCSS. Pemetaan ke elemen Fase D adalah asumsi tertulis, dan belum ada bukti kinerja untuk siswa Indonesia.
+- **Kinerja turun seiring waktu**: 0,03 AUC pada siswa di periode baru, lalu sekitar 0,01 per tahun tanpa pelatihan ulang.
+- **Titik lemah**: siswa dengan riwayat sangat pendek, soal baru (model terlalu optimis sekitar 3 poin), dan pembedaan antarskill di dalam satu siswa.
+- **Retensi hanya terbaca kasar**, karena dataset hanya mencatat waktu selesai dan siswa yang kembali setelah jeda panjang tidak terpilih acak.
+- **Target model** adalah "benar pada percobaan pertama tanpa bantuan", wakil dari penguasaan.
+- **Dua angka konteks** di notebook 07 (rata-rata TKA 2026 dan numerasi 70,81%) baru bersumber dari pemberitaan media.
+- Model yang diekspor adalah model yang dinilai; belum dilatih ulang dengan seluruh data.
+
+## Pekerjaan berikutnya
+
+1. Memutuskan stack web dan membangun tampilan guru di atas `predict_mastery`.
+2. Mencocokkan dua angka konteks dan teks Capaian Pembelajaran dengan dokumen resmi sebelum dikutip di laporan.
+3. Mengumpulkan data siswa Indonesia dengan waktu mulai dan waktu selesai tercatat terpisah, lalu melatih dan menilai ulang.
+4. Menyiapkan pemantauan kinerja dan kalibrasi ulang berkala.
