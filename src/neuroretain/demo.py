@@ -8,12 +8,15 @@ from neuroretain.inference import DAY, Predictor
 MINUTE = 60.0
 
 
-def build_class(predictor: Predictor, now: float, seed: int = config.SEED) -> dict[str, list[dict]]:
+def build_class(
+    predictor: Predictor, now: float, prefer: frozenset[int] = frozenset(), seed: int = config.SEED
+) -> dict[str, list[dict]]:
     """Simulate a class's answer histories ending before ``now`` (POSIX seconds).
 
     Each student gets a general ability and a per-skill offset; an answer is
     correct with probability sigmoid(ability + offset + item difficulty).
-    Returns student id -> events in time order, in the shape ``Predictor`` reads.
+    ``prefer`` narrows the class curriculum to those skill indices (the ones that have
+    practice items). Returns student id -> events in time order, as ``Predictor`` reads.
     """
     rng = np.random.default_rng(seed)
     by_skill: dict[int, list[dict]] = {}
@@ -23,7 +26,7 @@ def build_class(predictor: Predictor, now: float, seed: int = config.SEED) -> di
                 by_skill.setdefault(index, []).append(item)
     by_elemen: dict[str, list[int]] = {}
     for skill in predictor.skills:
-        if skill["skill_index"] in by_skill:
+        if skill["skill_index"] in by_skill and (not prefer or skill["skill_index"] in prefer):
             by_elemen.setdefault(skill["elemen"], []).append(skill["skill_index"])
     # Kurikulum kelas: paling banyak lima skill per elemen, supaya tiap elemen terwakili.
     curriculum = [s for skills in by_elemen.values() for s in rng.permutation(skills)[:5]]

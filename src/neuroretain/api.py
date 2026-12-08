@@ -5,6 +5,8 @@ Jalankan dengan ``uv run fastapi dev src/neuroretain/api.py``; kontraknya ada di
 """
 
 import os
+import random
+import secrets
 import threading
 import time
 from collections import defaultdict
@@ -26,8 +28,14 @@ from starlette.exceptions import HTTPException
 from neuroretain import config
 from neuroretain.demo import build_class
 from neuroretain.inference import Predictor
+from neuroretain.practice import load_practice
 
 CLASS_ID = "cls_7a"
+LOCAL_HOSTS = ("127.0.0.1", "::1", "testclient")  # "testclient" = klien uji Starlette
+ATTRIBUTION = (
+    "Soal: kurikulum Illustrative Mathematics lewat ASSISTments (FoundationalASSIST, "
+    "arXiv:2602.00070), lisensi CC BY-NC 4.0."
+)
 DESCRIPTION = """
 Perkiraan penguasaan per skill matematika dari riwayat jawaban siswa.
 
@@ -40,12 +48,15 @@ percobaan pertama tanpa bantuan, dirata-rata atas soal skill itu yang dikenal mo
 - `basis` menjelaskan asal angka: `practiced` (pernah dilatih), `prior_only` (belum
   pernah; hanya perkiraan awal), `unavailable` (`mastery` kosong karena model tidak
   mengenal satu pun soal skill itu).
+- Soal latihan (`/practice-item`) berisi teks soal asli dari dataset dan hanya dilayani
+  untuk peramban di mesin yang sama; jangan disalin ke luar demo.
 - Kelas, siswa, dan interaksi di bawah `/v1/classes` dan `/v1/students` adalah data
   **sintetis** yang dibuat ulang tiap server dinyalakan.
 
 **Galat** selalu `application/problem+json` (RFC 9457). Field `type` berisi salah satu
 dari `/problems/validation-error`, `/problems/unsupported-horizon`,
-`/problems/not-found`, `/problems/model-unavailable`, atau `about:blank`. Untuk galat
+`/problems/not-found`, `/problems/model-unavailable`, `/problems/no-practice-item`,
+`/problems/practice-unavailable`, `/problems/local-only`, atau `about:blank`. Untuk galat
 validasi, `errors[]` menunjuk tempatnya: `pointer` (JSON Pointer ke body) atau
 `parameter` (nama parameter kueri).
 """
@@ -146,6 +157,7 @@ class Skill(BaseModel):
     node_name: str
     elemen: str = Field(description="Elemen Fase D (pemetaan asumsi).")
     has_estimate: bool = Field(description="False bila model tidak mengenal soal skill ini.")
+    practice_items: int = Field(description="Jumlah soal latihan yang tersedia di server ini.")
 
 
 class Estimate(BaseModel):
@@ -271,6 +283,34 @@ class Interaction(Event):
     skill_ids: list[int]
 
 
+class PracticeItem(BaseModel):
+    """Satu soal latihan; kunci jawabannya tidak ikut dikirim."""
+
+    ticket: str = Field(description="Sekali pakai; kirim kembali bersama jawaban.")
+    problem_id: int
+    skill_id: int
+    body_html: str = Field(description="HTML yang sudah dibersihkan: tanpa atribut dan skrip.")
+    options: list[str]
+    repeated: bool = Field(description="True bila semua soal skill ini sudah pernah dijawab.")
+    attribution: str
+
+
+class PracticeAnswer(Strict):
+    """Jawaban atas soal yang disajikan."""
+
+    ticket: str
+    selected_option: int = Field(ge=0, description="Indeks opsi yang dipilih, mulai dari 0.")
+
+
+class PracticeResult(BaseModel):
+    """Hasil penilaian dan interaksi yang tercatat."""
+
+    correct: bool
+    selected_option: int
+    correct_option: int
+    interaction: Interaction
+
+
 class Classes(BaseModel):
     """Daftar kelas."""
 
@@ -330,8 +370,8 @@ def utc(seconds: float | None) -> datetime | None:
 class Service:
     """The loaded model plus the in-memory demo class."""
 
-    def __init__(self, model_dir: Path) -> None:
-        """Load the model and simulate the class relative to the current time."""
+    def __init__(self, model_dir: Path, problems_csv: Path) -> None:
+        """Load the model and the practice bank, then simulate the class up to now."""
         self.predictor = Predictor(model_dir)
         manifest = self.predictor.manifest
         self.model = {"name": manifest["name"], "sha256": manifest["model"]["sha256"]}
@@ -342,15 +382,33 @@ class Service:
             if not item["unseen"]
             for index in item["skill_indices"]
         }
+        # Bank soal bersifat opsional: tanpa data mentah di mesin ini, latihan dimatikan saja.
+        bank = {
+            item["problem_id"]: [self.skill_id[index] for index in item["skill_indices"]]
+            for item in manifest["items"]
+            if not item["unseen"]
+        }
+        self.practice = load_practice(problems_csv, bank) if problems_csv.exists() else {}
+        self.practice_by_skill: dict[int, list[int]] = defaultdict(list)
+        for item in self.practice.values():
+            for skill in item["skill_ids"]:
+                self.practice_by_skill[skill].append(item["problem_id"])
+        self.tickets: dict[str, dict] = {}
         self.catalog = [
-            {**skill, "has_estimate": skill["skill_index"] in known}
+            {
+                **skill,
+                "has_estimate": skill["skill_index"] in known,
+                "practice_items": len(self.practice_by_skill[skill["skill_id"]]),
+            }
             for skill in self.predictor.skills
         ]
         self.elemen = sorted({skill["elemen"] for skill in self.catalog})
         self.lock = threading.Lock()
         self.next_id = 0
         self.students: dict[str, list[dict]] = {}
-        for student_id, events in build_class(self.predictor, time.time()).items():
+        skills = [skill for skill, ids in self.practice_by_skill.items() if ids]
+        prefer = frozenset(self.predictor.skill_index[skill] for skill in skills)
+        for student_id, events in build_class(self.predictor, time.time(), prefer).items():
             self.students[student_id] = [self.stored(event) for event in events]
         self.cached = lru_cache(maxsize=512)(self._cached)
 
@@ -487,16 +545,24 @@ def problem_response(status: int, body: dict) -> JSONResponse:
     return JSONResponse(body, status, media_type="application/problem+json")
 
 
-def create_app(model_dir: str | Path | None = None) -> FastAPI:
-    """Build the app; the model directory defaults to ``NEURORETAIN_MODEL_DIR`` or v1."""
+def create_app(
+    model_dir: str | Path | None = None, problems_csv: str | Path | None = None
+) -> FastAPI:
+    """Build the app.
+
+    The model directory defaults to ``NEURORETAIN_MODEL_DIR`` or v1; the practice bank to
+    ``NEURORETAIN_PROBLEMS_CSV`` or the raw problems file.
+    """
     default = os.environ.get("NEURORETAIN_MODEL_DIR", config.MODELS_DIR / "neuroretain-v1")
     model_dir = Path(model_dir or default)
+    default = os.environ.get("NEURORETAIN_PROBLEMS_CSV", config.RAW_DIR / "Problems.csv")
+    problems_csv = Path(problems_csv or default)
     state: dict = {}
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         try:
-            state["service"] = Service(model_dir)
+            state["service"] = Service(model_dir, problems_csv)
         except Exception as error:  # server tetap hidup supaya penyebabnya terbaca lewat API
             state["error"] = f"Model di '{model_dir.name}' gagal dimuat: {type(error).__name__}."
         yield
@@ -662,9 +728,12 @@ def create_app(model_dir: str | Path | None = None) -> FastAPI:
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
     ) -> Recommendations:
         check_class(class_id)
+        return recommend(svc, list(svc.students), horizon_days, below, limit)
+
+    def recommend(svc: Service, student_ids: list[str], horizon_days, below, limit) -> dict:
         horizons = horizons_of([0, horizon_days], {"parameter": "horizon_days"})
         found = []
-        for student_id in svc.students:
+        for student_id in student_ids:
             who = {"student_id": student_id, "display_name": display_name(student_id)}
             for skill in svc.student_mastery(student_id, horizons)["skills"]:
                 if skill["basis"] == "practiced" and skill["estimates"][-1]["mastery"] < below:
@@ -720,6 +789,107 @@ def create_app(model_dir: str | Path | None = None) -> FastAPI:
             "items": [event | {"end_time": utc(event["end_time"])} for event in page],
             "next_cursor": page[-1]["interaction_id"] if more else None,
         }
+
+    @app.get(
+        "/v1/students/{student_id}/review-recommendations",
+        tags=["kelas demo"],
+        summary="Skill yang disarankan diulang seorang siswa",
+    )
+    def student_recommendations(
+        svc: Loaded,
+        student_id: str,
+        horizon_days: int = config.API_DEFAULT_HORIZONS_DAYS[-1],
+        below: Annotated[float, Query(gt=0, le=1)] = config.REVIEW_BELOW,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> Recommendations:
+        svc.events(student_id)
+        return recommend(svc, [student_id], horizon_days, below, limit)
+
+    def practice_bank(svc: Loaded, request: Request) -> Service:
+        # Teks soal terikat perjanjian data: hanya untuk peramban di mesin yang sama.
+        if request.client is None or request.client.host not in LOCAL_HOSTS:
+            detail = "Soal latihan hanya dilayani untuk peramban di mesin yang sama."
+            raise ApiProblem("local-only", 403, "Hanya untuk mesin ini", detail)
+        if not svc.practice:
+            detail = "Berkas soal tidak ada di mesin ini, jadi latihan dimatikan."
+            raise ApiProblem("practice-unavailable", 503, "Bank soal belum tersedia", detail)
+        return svc
+
+    Bank = Annotated[Service, Depends(practice_bank)]
+    forbidden = {403: {"model": Problem, "description": "Hanya untuk mesin ini"}}
+
+    @app.get(
+        "/v1/students/{student_id}/practice-item",
+        tags=["latihan"],
+        summary="Sajikan satu soal latihan untuk sebuah skill",
+        description="Soal yang belum pernah dijawab siswa didahulukan. Tiket soal sebelumnya "
+        "yang belum dijawab hangus.",
+        responses=forbidden,
+    )
+    def practice_item(svc: Bank, student_id: str, skill_id: int) -> PracticeItem:
+        answered = {event.get("problem_id") for event in svc.events(student_id)}
+        if skill_id not in svc.predictor.skill_index:
+            raise invalid([{"parameter": "skill_id", "detail": f"Skill {skill_id} tidak dikenal."}])
+        pool = svc.practice_by_skill[skill_id]
+        if not pool:
+            detail = f"Tidak ada soal latihan untuk skill {skill_id}."
+            raise ApiProblem("no-practice-item", 404, "Soal tidak tersedia", detail)
+        fresh = [problem_id for problem_id in pool if problem_id not in answered]
+        item = svc.practice[random.choice(fresh or pool)]
+        ticket = secrets.token_urlsafe(9)
+        with svc.lock:
+            for old, issued in list(svc.tickets.items()):
+                if issued["student_id"] == student_id and issued["result"] is None:
+                    del svc.tickets[old]
+            issued = {"student_id": student_id, "problem_id": item["problem_id"], "result": None}
+            svc.tickets[ticket] = issued
+        return {
+            **item,
+            "ticket": ticket,
+            "skill_id": skill_id,
+            "repeated": not fresh,
+            "attribution": ATTRIBUTION,
+        }
+
+    @app.post(
+        "/v1/students/{student_id}/practice-answers",
+        tags=["latihan"],
+        summary="Nilai jawaban dan catat sebagai interaksi",
+        description="Aman dikirim ulang: tiket yang sudah dijawab mengembalikan hasil pertama "
+        "tanpa mencatat interaksi baru.",
+        responses=forbidden,
+    )
+    def practice_answer(svc: Bank, student_id: str, body: PracticeAnswer) -> PracticeResult:
+        events = svc.events(student_id)
+        with svc.lock:
+            issued = svc.tickets.get(body.ticket)
+            if issued is None or issued["student_id"] != student_id:
+                raise not_found("Tiket soal", body.ticket)
+            if issued["result"] is None:
+                item = svc.practice[issued["problem_id"]]
+                if body.selected_option >= len(item["options"]):
+                    detail = f"Soal ini punya {len(item['options'])} opsi."
+                    raise invalid([{"pointer": "#/selected_option", "detail": detail}])
+                correct = body.selected_option == item["answer"]
+                saved = svc.stored(
+                    {
+                        "problem_id": item["problem_id"],
+                        "skill_ids": item["skill_ids"],
+                        "correct": correct,
+                        "end_time": time.time(),
+                        "hint_count": 0,
+                        "saw_answer": False,
+                    }
+                )
+                events.append(saved)
+                events.sort(key=lambda e: e["end_time"])
+                issued["result"] = {
+                    "correct": correct,
+                    "selected_option": body.selected_option,
+                    "correct_option": item["answer"],
+                    "interaction": saved | {"end_time": utc(saved["end_time"])},
+                }
+        return issued["result"]
 
     @app.post(
         "/v1/students/{student_id}/interactions",

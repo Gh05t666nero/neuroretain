@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "neuroretain",
-  "description": "\nPerkiraan penguasaan per skill matematika dari riwayat jawaban siswa.\n\n**Cara membaca angkanya.** `mastery` adalah peluang (0–1) siswa menjawab benar pada\npercobaan pertama tanpa bantuan, dirata-rata atas soal skill itu yang dikenal model.\n\n- Perkiraan per skill banyak diwarnai performa umum terakhir siswa, jadi tampilkan\n  bersama `n_practice`, `n_correct`, dan `last_practiced_at`.\n- Horizon hanya 0–14 hari. Jangan digambar sebagai kurva pudar per siswa.\n- `basis` menjelaskan asal angka: `practiced` (pernah dilatih), `prior_only` (belum\n  pernah; hanya perkiraan awal), `unavailable` (`mastery` kosong karena model tidak\n  mengenal satu pun soal skill itu).\n- Kelas, siswa, dan interaksi di bawah `/v1/classes` dan `/v1/students` adalah data\n  **sintetis** yang dibuat ulang tiap server dinyalakan.\n\n**Galat** selalu `application/problem+json` (RFC 9457). Field `type` berisi salah satu\ndari `/problems/validation-error`, `/problems/unsupported-horizon`,\n`/problems/not-found`, `/problems/model-unavailable`, atau `about:blank`. Untuk galat\nvalidasi, `errors[]` menunjuk tempatnya: `pointer` (JSON Pointer ke body) atau\n`parameter` (nama parameter kueri).\n",
+  "description": "\nPerkiraan penguasaan per skill matematika dari riwayat jawaban siswa.\n\n**Cara membaca angkanya.** `mastery` adalah peluang (0–1) siswa menjawab benar pada\npercobaan pertama tanpa bantuan, dirata-rata atas soal skill itu yang dikenal model.\n\n- Perkiraan per skill banyak diwarnai performa umum terakhir siswa, jadi tampilkan\n  bersama `n_practice`, `n_correct`, dan `last_practiced_at`.\n- Horizon hanya 0–14 hari. Jangan digambar sebagai kurva pudar per siswa.\n- `basis` menjelaskan asal angka: `practiced` (pernah dilatih), `prior_only` (belum\n  pernah; hanya perkiraan awal), `unavailable` (`mastery` kosong karena model tidak\n  mengenal satu pun soal skill itu).\n- Soal latihan (`/practice-item`) berisi teks soal asli dari dataset dan hanya dilayani\n  untuk peramban di mesin yang sama; jangan disalin ke luar demo.\n- Kelas, siswa, dan interaksi di bawah `/v1/classes` dan `/v1/students` adalah data\n  **sintetis** yang dibuat ulang tiap server dinyalakan.\n\n**Galat** selalu `application/problem+json` (RFC 9457). Field `type` berisi salah satu\ndari `/problems/validation-error`, `/problems/unsupported-horizon`,\n`/problems/not-found`, `/problems/model-unavailable`, `/problems/no-practice-item`,\n`/problems/practice-unavailable`, `/problems/local-only`, atau `about:blank`. Untuk galat\nvalidasi, `errors[]` menunjuk tempatnya: `pointer` (JSON Pointer ke body) atau\n`parameter` (nama parameter kueri).\n",
   "version": "1.0.0"
  },
  "paths": {
@@ -787,6 +787,267 @@
     }
    }
   },
+  "/v1/students/{student_id}/review-recommendations": {
+   "get": {
+    "tags": [
+     "kelas demo"
+    ],
+    "summary": "Skill yang disarankan diulang seorang siswa",
+    "operationId": "student_recommendations_v1_students__student_id__review_recommendations_get",
+    "parameters": [
+     {
+      "name": "student_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Student Id"
+      }
+     },
+     {
+      "name": "horizon_days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 7,
+       "title": "Horizon Days"
+      }
+     },
+     {
+      "name": "below",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number",
+       "maximum": 1,
+       "exclusiveMinimum": 0,
+       "default": 0.5,
+       "title": "Below"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Recommendations"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/students/{student_id}/practice-item": {
+   "get": {
+    "tags": [
+     "latihan"
+    ],
+    "summary": "Sajikan satu soal latihan untuk sebuah skill",
+    "description": "Soal yang belum pernah dijawab siswa didahulukan. Tiket soal sebelumnya yang belum dijawab hangus.",
+    "operationId": "practice_item_v1_students__student_id__practice_item_get",
+    "parameters": [
+     {
+      "name": "student_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Student Id"
+      }
+     },
+     {
+      "name": "skill_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Skill Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PracticeItem"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Hanya untuk mesin ini",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/students/{student_id}/practice-answers": {
+   "post": {
+    "tags": [
+     "latihan"
+    ],
+    "summary": "Nilai jawaban dan catat sebagai interaksi",
+    "description": "Aman dikirim ulang: tiket yang sudah dijawab mengembalikan hasil pertama tanpa mencatat interaksi baru.",
+    "operationId": "practice_answer_v1_students__student_id__practice_answers_post",
+    "parameters": [
+     {
+      "name": "student_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Student Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PracticeAnswer"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PracticeResult"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Tidak ditemukan",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Tidak valid",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Model belum ada",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Hanya untuk mesin ini",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/students/{student_id}/interactions/{interaction_id}": {
    "get": {
     "tags": [
@@ -1380,6 +1641,106 @@
     "title": "ModelRef",
     "description": "Model yang menghasilkan angka, supaya tiap angka bisa dilacak."
    },
+   "PracticeAnswer": {
+    "properties": {
+     "ticket": {
+      "type": "string",
+      "title": "Ticket"
+     },
+     "selected_option": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Selected Option",
+      "description": "Indeks opsi yang dipilih, mulai dari 0."
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "ticket",
+     "selected_option"
+    ],
+    "title": "PracticeAnswer",
+    "description": "Jawaban atas soal yang disajikan."
+   },
+   "PracticeItem": {
+    "properties": {
+     "ticket": {
+      "type": "string",
+      "title": "Ticket",
+      "description": "Sekali pakai; kirim kembali bersama jawaban."
+     },
+     "problem_id": {
+      "type": "integer",
+      "title": "Problem Id"
+     },
+     "skill_id": {
+      "type": "integer",
+      "title": "Skill Id"
+     },
+     "body_html": {
+      "type": "string",
+      "title": "Body Html",
+      "description": "HTML yang sudah dibersihkan: tanpa atribut dan skrip."
+     },
+     "options": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Options"
+     },
+     "repeated": {
+      "type": "boolean",
+      "title": "Repeated",
+      "description": "True bila semua soal skill ini sudah pernah dijawab."
+     },
+     "attribution": {
+      "type": "string",
+      "title": "Attribution"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ticket",
+     "problem_id",
+     "skill_id",
+     "body_html",
+     "options",
+     "repeated",
+     "attribution"
+    ],
+    "title": "PracticeItem",
+    "description": "Satu soal latihan; kunci jawabannya tidak ikut dikirim."
+   },
+   "PracticeResult": {
+    "properties": {
+     "correct": {
+      "type": "boolean",
+      "title": "Correct"
+     },
+     "selected_option": {
+      "type": "integer",
+      "title": "Selected Option"
+     },
+     "correct_option": {
+      "type": "integer",
+      "title": "Correct Option"
+     },
+     "interaction": {
+      "$ref": "#/components/schemas/Interaction"
+     }
+    },
+    "type": "object",
+    "required": [
+     "correct",
+     "selected_option",
+     "correct_option",
+     "interaction"
+    ],
+    "title": "PracticeResult",
+    "description": "Hasil penilaian dan interaksi yang tercatat."
+   },
    "Problem": {
     "properties": {
      "type": {
@@ -1557,6 +1918,11 @@
       "type": "boolean",
       "title": "Has Estimate",
       "description": "False bila model tidak mengenal soal skill ini."
+     },
+     "practice_items": {
+      "type": "integer",
+      "title": "Practice Items",
+      "description": "Jumlah soal latihan yang tersedia di server ini."
      }
     },
     "type": "object",
@@ -1565,7 +1931,8 @@
      "node_code",
      "node_name",
      "elemen",
-     "has_estimate"
+     "has_estimate",
+     "practice_items"
     ],
     "title": "Skill",
     "description": "Satu skill di katalog."

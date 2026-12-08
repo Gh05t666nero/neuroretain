@@ -1,3 +1,4 @@
+import csv
 import json
 import shutil
 from datetime import UTC, datetime, timedelta
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 from neuroretain import config
 from neuroretain.api import create_app
 from neuroretain.inference import Predictor
+from neuroretain.practice import load_practice
 
 PROBLEM = "application/problem+json"
 T0 = datetime(2026, 3, 10, 8, 0, tzinfo=UTC)
@@ -29,8 +31,52 @@ def model_dir(exported, tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def client(model_dir):
-    with TestClient(create_app(model_dir)) as test_client:
+def bank(model_dir, tmp_path_factory):
+    """Synthetic problems file: two usable items (a, f) and five that must be dropped."""
+    predictor = Predictor(model_dir)
+    known = [item for item in predictor.manifest["items"] if not item["unseen"]]
+    a, *rest = known
+    f = next(i for i in rest if not set(i["skill_indices"]) & set(a["skill_indices"]))
+    b, c, d, e = [i["problem_id"] for i in rest if i is not f][:4]
+    mc, plain = "Multiple Choice (select 1)", "<p>Soal sintetis</p>"
+    rows = [
+        (
+            a["problem_id"],
+            1,
+            mc,
+            '<p onclick="x()">Berapa 2 + 3?<script>alert(1)</script></p>',
+            '4 || <b style="color:red">5</b> || 6',
+            "<b>5</b>",
+        ),
+        (f["problem_id"], 1, mc, plain, "ya || tidak", "tidak"),
+        (b, 1, mc, '<p>Lihat <img src="x.png"></p>', "1 || 2", "1"),  # bergambar
+        (c, 2, mc, plain, "1 || 2", "1"),  # bukan bagian pertama
+        (d, 1, "Fill-in-the-blank(s)", plain, "", ""),  # isian
+        (e, 1, mc, plain, "1 || 2", "3"),  # kunci tidak ada di opsi
+        (999_999, 1, mc, plain, "1 || 2", "1"),  # tidak dikenal model
+    ]
+    path = tmp_path_factory.mktemp("bank") / "Problems.csv"
+    with open(path, "w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(
+            [
+                "problem_id",
+                "Problem Part",
+                "Problem Type",
+                "Problem Body",
+                "Multiple Choice Options",
+                "Multiple Choice Answers",
+            ]
+        )
+        writer.writerows(rows)
+    skill = {s["skill_index"]: s["skill_id"] for s in predictor.skills}
+    skills_of = {i["problem_id"]: [skill[k] for k in i["skill_indices"]] for i in known}
+    return {"path": path, "a": a["problem_id"], "f": f["problem_id"], "known": skills_of}
+
+
+@pytest.fixture(scope="module")
+def client(model_dir, bank):
+    with TestClient(create_app(model_dir, bank["path"])) as test_client:
         yield test_client
 
 
@@ -188,6 +234,76 @@ def test_student_history_pages_and_new_answers_change_the_estimate(client):
     problem(client.get("/v1/students/stu_999/mastery"), 404, "not-found")
     problem(client.get(f"{url}/interactions/int_x"), 404, "not-found")
     problem(client.get("/v1/tidak-ada"), 404, "about:blank")
+
+
+def test_practice_bank_keeps_only_gradable_plain_items_and_strips_markup(bank):
+    items = load_practice(bank["path"], bank["known"])
+    assert set(items) == {bank["a"], bank["f"]}
+    item = items[bank["a"]]
+    assert item["options"] == ["4", "<b>5</b>", "6"] and item["answer"] == 1
+    assert item["body_html"] == "<p>Berapa 2 + 3?</p>"  # atribut dan isi <script> hilang
+
+
+def test_practice_serves_grades_and_records_once(client, bank):
+    url = "/v1/students/stu_002"
+    skill = bank["known"][bank["a"]][0]
+    catalog = client.get("/v1/skills").json()["items"]
+    pairs = len(bank["known"][bank["a"]]) + len(bank["known"][bank["f"]])
+    assert sum(s["practice_items"] for s in catalog) == pairs
+
+    def serve():
+        answer = client.get(f"{url}/practice-item", params={"skill_id": skill})
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    def send(ticket, option):
+        body = {"ticket": ticket, "selected_option": option}
+        return client.post(f"{url}/practice-answers", json=body)
+
+    served = serve()
+    assert served["problem_id"] == bank["a"] and "answer" not in served
+    assert served["options"] == ["4", "<b>5</b>", "6"] and "CC BY-NC" in served["attribution"]
+    before = client.get(url).json()["n_interactions"]
+    errors = problem(send(served["ticket"], 9), 422, "validation-error")
+    assert errors[0]["pointer"] == "#/selected_option"
+    wrong = send(served["ticket"], 0).json()
+    assert (wrong["correct"], wrong["correct_option"]) == (False, 1)
+    assert wrong["interaction"]["problem_id"] == bank["a"]
+    assert send(served["ticket"], 1).json() == wrong  # kiriman ulang: hasil pertama
+    assert client.get(url).json()["n_interactions"] == before + 1
+
+    stale = serve()
+    again = serve()
+    assert again["repeated"] is True  # satu-satunya soal skill ini sudah dijawab
+    problem(send(stale["ticket"], 1), 404, "not-found")  # tiket lama hangus
+    other = client.post("/v1/students/stu_003/practice-answers",
+                        json={"ticket": again["ticket"], "selected_option": 1})  # fmt: skip
+    problem(other, 404, "not-found")
+    assert send(again["ticket"], 1).json()["correct"] is True
+    assert client.get(url).json()["n_interactions"] == before + 2
+
+    empty = next(s["skill_id"] for s in catalog if not s["practice_items"])
+    params = {"skill_id": empty}
+    problem(client.get(f"{url}/practice-item", params=params), 404, "no-practice-item")
+    errors = problem(client.get(f"{url}/practice-item?skill_id=7"), 422, "validation-error")
+    assert errors[0]["parameter"] == "skill_id"
+
+    mine = client.get(f"{url}/review-recommendations", params={"below": 0.99}).json()
+    assert mine["items"] and {r["student_id"] for r in mine["items"]} == {"stu_002"}
+    assert mine["rule"]["below"] == 0.99
+
+
+def test_practice_is_refused_off_this_machine_or_without_a_bank(model_dir, bank, tmp_path):
+    skill = {"skill_id": bank["known"][bank["a"]][0]}
+    remote_client = TestClient(create_app(model_dir, bank["path"]), client=("10.0.0.5", 50000))
+    with remote_client as remote:
+        answer = remote.get("/v1/students/stu_001/practice-item", params=skill)
+        problem(answer, 403, "local-only")
+        assert remote.get("/v1/classes").status_code == 200  # layar lain tetap jalan
+    with TestClient(create_app(model_dir, tmp_path / "tidak-ada.csv")) as no_bank:
+        answer = no_bank.get("/v1/students/stu_001/practice-item", params=skill)
+        problem(answer, 503, "practice-unavailable")
+        assert not any(s["practice_items"] for s in no_bank.get("/v1/skills").json()["items"])
 
 
 def test_missing_model_is_reported_as_a_problem(tmp_path):
