@@ -62,3 +62,25 @@ TRAIN_DEFAULTS = {
 HORIZONS_DAYS = (0, 1, 7, 30)
 BOOTSTRAP_SAMPLES = 1000
 ECE_BINS = 15
+
+# Label ember jeda untuk tabel dan gambar (indeks = nilai ember).
+SESSION_GAP_LABELS = (
+    "awal riwayat",
+    "< 6 jam",
+    "6–24 jam",
+    "1–3 hari",
+    "3–7 hari",
+    "7–30 hari",
+    "> 30 hari",
+)
+SKILL_GAP_LABELS = (
+    "belum pernah",
+    "< 6 jam",
+    "6–24 jam",
+    "1–3 hari",
+    "3–7 hari",
+    "7–14 hari",
+    "14–30 hari",
+    "30–90 hari",
+    "> 90 hari",
+)

@@ -305,7 +305,7 @@ def build_sequences(table, encoding: Encoding) -> dict[str, np.ndarray]:
         return out
 
     item = table["item"].to_numpy()
-    correct = table["correct"].to_numpy()
+    correct = table["correct"].to_numpy(np.int64)  # int8 meluap saat dikali jumlah skill
     skills = encoding.item_skills[item]
     numeric = table[["item_difficulty", "item_unseen"]].to_numpy()
     history_numeric = np.column_stack(
