@@ -1,0 +1,55 @@
+[project]
+name = "neuroretain"
+version = "0.1.0"
+description = "Knowledge tracing dengan pembacaan retensi untuk matematika SMP"
+# Versi Python dan pustaka inti disamakan dengan runtime Colab (dibaca 2026-12-08)
+# supaya model yang dilatih di sana bisa dimuat ulang di sini.
+requires-python = "==3.13.*"
+# Inferensi sengaja ringan: lapisan web cukup memasang paket ini tanpa TensorFlow.
+dependencies = [
+    "numpy==2.4.6",
+    "onnxruntime>=1.32",
+]
+
+[project.optional-dependencies]
+train = [
+    "keras==3.15.1",
+    "pandas==2.2.3",
+    "pyarrow==23.0.1",
+    "scikit-learn==1.6.1",
+    "tensorflow==2.21.0",
+]
+
+[dependency-groups]
+dev = [
+    "ipykernel",
+    "matplotlib==3.10.0",
+    "nbconvert",
+    "onnx",
+    "pytest",
+    "ruff",
+    "seaborn",
+    "tf2onnx>=1.17.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "D"]
+ignore = ["D100", "D104", "D105", "D107"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D"]
+"scripts/*" = ["D"]
+"notebooks/*" = ["D", "E402", "E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

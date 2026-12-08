@@ -1,0 +1,25 @@
+# Data berlisensi terbatas dan artefak model tinggal di mesin ini
+data/
+models/
+
+# Materi kuliah memuat data pribadi
+docs/
+
+# Rahasia
+.env
+.env.*
+
+# Lingkungan dan IDE
+.venv/
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
