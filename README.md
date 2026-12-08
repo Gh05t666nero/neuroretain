@@ -82,7 +82,7 @@ Dokumentasi interaktif ada di `http://127.0.0.1:8000/docs`. API membaca model da
 | `POST /v1/mastery-estimates` | Riwayat satu siswa → perkiraan per skill; tidak menyimpan apa pun |
 | `GET /v1/classes`, `GET /v1/classes/{class_id}/students` | Kelas demo dan daftar siswa dengan ringkasan per elemen |
 | `GET /v1/classes/{class_id}/review-recommendations` | Siapa perlu mengulang apa |
-| `GET /v1/students/{student_id}`, `.../mastery`, `.../interactions` | Ringkasan, perkiraan, dan riwayat satu siswa |
+| `GET /v1/students/{student_id}`, `.../mastery`, `.../interactions`, `.../interactions/{interaction_id}` | Ringkasan, perkiraan, riwayat, dan satu jawaban dari riwayat seorang siswa |
 | `POST /v1/students/{student_id}/interactions` | Menambah satu jawaban |
 | `GET /v1/students/{student_id}/review-recommendations` | Skill yang disarankan diulang satu siswa |
 | `GET /v1/students/{student_id}/practice-item?skill_id=` | Satu soal latihan pilihan ganda tanpa kuncinya, dengan tiket sekali pakai |
