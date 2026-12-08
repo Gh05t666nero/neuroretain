@@ -1,0 +1,46 @@
+// Komponen Material Web (Material Design 3) yang dipakai demo, dibundel jadi satu berkas lokal.
+import '@material/web/button/filled-button.js';
+import '@material/web/button/filled-tonal-button.js';
+import '@material/web/button/outlined-button.js';
+import '@material/web/button/text-button.js';
+import '@material/web/chips/chip-set.js';
+import '@material/web/chips/filter-chip.js';
+import '@material/web/divider/divider.js';
+import '@material/web/focus/md-focus-ring.js';
+import '@material/web/icon/icon.js';
+import '@material/web/iconbutton/icon-button.js';
+import '@material/web/labs/card/filled-card.js';
+import '@material/web/labs/card/outlined-card.js';
+import '@material/web/list/list.js';
+import '@material/web/list/list-item.js';
+import '@material/web/progress/circular-progress.js';
+import '@material/web/progress/linear-progress.js';
+import '@material/web/radio/radio.js';
+import '@material/web/ripple/ripple.js';
+import '@material/web/select/outlined-select.js';
+import '@material/web/select/select-option.js';
+import '@material/web/tabs/secondary-tab.js';
+import '@material/web/tabs/tabs.js';
+import '@material/web/textfield/outlined-text-field.js';
+import {styles as typescale} from '@material/web/typography/md-typescale-styles.js';
+import {html, nothing, render} from 'lit';
+import {unsafeHTML} from 'lit/directives/unsafe-html.js';
+import {unsafeSVG} from 'lit/directives/unsafe-svg.js';
+
+import arrow_back from '@material-symbols/svg-400/outlined/arrow_back.svg';
+import cancel from '@material-symbols/svg-400/outlined/cancel.svg';
+import check_circle from '@material-symbols/svg-400/outlined/check_circle.svg';
+import close from '@material-symbols/svg-400/outlined/close.svg';
+import error from '@material-symbols/svg-400/outlined/error.svg';
+import groups from '@material-symbols/svg-400/outlined/groups.svg';
+import groups_fill from '@material-symbols/svg-400/outlined/groups-fill.svg';
+import info from '@material-symbols/svg-400/outlined/info.svg';
+import info_fill from '@material-symbols/svg-400/outlined/info-fill.svg';
+import person from '@material-symbols/svg-400/outlined/person.svg';
+import person_fill from '@material-symbols/svg-400/outlined/person-fill.svg';
+import replay from '@material-symbols/svg-400/outlined/replay.svg';
+import search from '@material-symbols/svg-400/outlined/search.svg';
+
+document.adoptedStyleSheets.push(typescale.styleSheet);
+const icons = {arrow_back, cancel, check_circle, close, error, groups, groups_fill, info, info_fill, person, person_fill, replay, search};
+window.M3 = {html, nothing, render, unsafeHTML, unsafeSVG, icons};

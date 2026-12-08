@@ -14,7 +14,7 @@ def build_class(
     """Simulate a class's answer histories ending before ``now`` (POSIX seconds).
 
     Each student gets a general ability and a per-skill offset; an answer is
-    correct with probability sigmoid(ability + offset + item difficulty).
+    correct with probability sigmoid(ability + offset - item difficulty).
     ``prefer`` narrows the class curriculum to those skill indices (the ones that have
     practice items). Returns student id -> events in time order, as ``Predictor`` reads.
     """
@@ -41,7 +41,7 @@ def build_class(
             for skill in rng.choice(curriculum, size=min(2, len(curriculum)), replace=False):
                 for _ in range(rng.integers(3, 8)):
                     item = by_skill[skill][rng.integers(len(by_skill[skill]))]
-                    p = 1 / (1 + np.exp(-(ability + offset[skill] + item["difficulty"])))
+                    p = 1 / (1 + np.exp(-(ability + offset[skill] - item["difficulty"])))
                     correct = bool(rng.random() < p)
                     time += rng.uniform(1, 4) * MINUTE
                     events.append(

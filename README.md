@@ -2,7 +2,7 @@
 
 Sistem *knowledge tracing* untuk matematika SMP: dari riwayat jawaban seorang siswa, model memperkirakan peluang ia menjawab benar pada tiap keterampilan (skill), sekarang dan beberapa hari ke depan, supaya guru tahu siapa perlu mengulang apa.
 
-Repo ini memuat tahap **model** (riset, pembersihan data, pelatihan, evaluasi, ekspor) dan **API HTTP** untuk demo web. Tampilan webnya belum dibuat.
+Repo ini memuat tahap **model** (riset, pembersihan data, pelatihan, evaluasi, ekspor) **API HTTP**, dan **demo web** untuk guru dan siswa di atas API itu.
 
 ## Hasil
 
@@ -34,7 +34,9 @@ Semua angka di atas berasal dari `notebooks/05_evaluation_and_retention.ipynb` d
 | `notebooks/05_evaluation_and_retention.ipynb` | Evaluasi uji, bootstrap, kalibrasi, irisan, pembacaan retensi |
 | `notebooks/06_export_and_inference.ipynb` | Ekspor ONNX, uji kesetaraan, contoh pemakaian antarmuka inferensi |
 | `notebooks/07_intelligent_system_analysis.ipynb` | Analisis sistem cerdas: lima elemen, tujuan berlapis, stok–aliran |
-| `src/neuroretain/` | Paket: `config` (path, seed, hyperparameter), `data`, `splits`, `features`, `models`, `train`, `evaluate`, `export`, `inference`, `plots`, `api` (API HTTP), `demo` (kelas sintetis) |
+| `src/neuroretain/` | Paket: `config` (path, seed, hyperparameter), `data`, `splits`, `features`, `models`, `train`, `evaluate`, `export`, `inference`, `plots`, `api` (API HTTP), `demo` (kelas sintetis), `practice` (bank soal latihan) |
+| `src/neuroretain/web/` | Demo web: `index.html`, `app.js`, `app.css`, dan `vendor/` (Material Web, tema warna, fon) |
+| `tools/web-vendor/` | Skrip pembuat ulang isi `web/vendor/`; hanya perlu saat versi Material diganti |
 | `reports/api/openapi.json` | Kontrak API untuk tim frontend; diuji sama dengan aplikasinya |
 | `src/neuroretain/resources/ccss_to_fase_d.csv` | Tabel asumsi pemetaan CCSS ke elemen Fase D, dengan alasan per baris |
 | `scripts/` | `make_runs.py` (daftar run pelatihan) dan `colab_train.py` (dijalankan di VM Colab) |
@@ -82,12 +84,32 @@ Dokumentasi interaktif ada di `http://127.0.0.1:8000/docs`. API membaca model da
 | `GET /v1/classes/{class_id}/review-recommendations` | Siapa perlu mengulang apa |
 | `GET /v1/students/{student_id}`, `.../mastery`, `.../interactions` | Ringkasan, perkiraan, dan riwayat satu siswa |
 | `POST /v1/students/{student_id}/interactions` | Menambah satu jawaban |
+| `GET /v1/students/{student_id}/review-recommendations` | Skill yang disarankan diulang satu siswa |
+| `GET /v1/students/{student_id}/practice-item?skill_id=` | Satu soal latihan pilihan ganda tanpa kuncinya, dengan tiket sekali pakai |
+| `POST /v1/students/{student_id}/practice-answers` | Menilai jawaban di server dan mencatatnya sebagai interaksi |
 
 - Kelas, siswa, dan riwayat di API adalah **data sintetis** yang dibuat ulang tiap server dinyalakan (`src/neuroretain/demo.py`). Data siswa asli tidak pernah masuk.
 - Horizon dibatasi 0–14 hari; di atas itu API menolak karena evaluasi tidak mendukungnya.
 - Semua galat berbentuk RFC 9457 (`application/problem+json`) dan menunjuk field yang salah.
 - API hanya untuk localhost dan tanpa autentikasi. Menaruhnya di hosting publik berarti artefak model keluar dari mesin, jadi perlu keputusan kelompok dan tinjauan lisensi lebih dulu.
 - Setelah mengubah endpoint, perbarui kontraknya: `uv run python -m neuroretain.api > reports/api/openapi.json`.
+- Dua endpoint latihan hanya melayani peramban di mesin yang sama (403 untuk yang lain) dan menjawab 503 bila `data/raw/` tidak ada; layar lain tetap jalan.
+
+## Demo web
+
+Server yang sama menyajikan demo di `http://127.0.0.1:8000/`. Tidak ada langkah build dan tidak perlu internet: semua berkas ada di `src/neuroretain/web/`.
+
+| Peran | Alur |
+|---|---|
+| Guru | **Kelas**: peta siswa × elemen Fase D, cari dan urutkan, pilih siswa untuk rincian per skill dan riwayatnya. **Perlu diulang**: pasangan siswa–skill di bawah ambang, dengan pilihan horizon dan ambang |
+| Siswa | Pilih nama samaran, lihat skill yang disarankan diulang, berlatih soal pilihan ganda, lalu lihat perkiraan sebelum dan sesudahnya |
+| Dosen | **Model**: metrik uji, cara membaca angka, keterbatasan, sumber data |
+
+- Tampilan memakai Material Design 3 lewat [Material Web](https://github.com/material-components/material-web) 2.5.0 (komponen resmi Google) dengan templat Lit. Tata letaknya mengikuti pedoman Material: rel navigasi yang menjadi bilah bawah di layar sempit, dan dua panel (daftar dan rincian) yang menjadi satu panel di layar sedang.
+- `web/vendor/` adalah hasil bangun, jangan disunting: `material.js` (Material Web dan Lit, Apache-2.0 dan BSD-3-Clause; ikon Material Symbols, Apache-2.0), `theme.css` (peran warna terang dan gelap dari satu warna sumber), dan fon Roboto (OFL-1.1). Membuat ulang: `cd tools/web-vendor && npm install --ignore-scripts && npm run build`.
+- **Soal latihan memakai teks soal asli dataset.** Teks itu dibaca dari `data/raw/` saat server menyala dan hanya dikirim ke peramban di mesin yang sama; tidak masuk git, kontrak API, log, atau pengujian. Menayangkan layar latihan kepada orang di luar kelompok, atau merekamnya, berarti teks soal keluar dari lingkup itu dan perlu keputusan kelompok. Untuk demo tanpa teks asli, arahkan `NEURORETAIN_PROBLEMS_CSV` ke berkas soal buatan sendiri dengan kolom yang sama.
+- Yang dipakai hanya soal pilihan ganda satu jawaban, bagian pertama, tanpa gambar, tabel, rumus, atau tautan (204 soal untuk 82 skill). Skill lain tetap tampil, tetapi tombol latihannya nonaktif.
+- Tanpa login dan tanpa penyimpanan: jawaban latihan hilang saat server dimatikan.
 
 ## Menjalankan ulang
 
@@ -126,7 +148,7 @@ Dataset berlisensi CC BY-NC 4.0 dan terikat perjanjian penggunaan data.
 
 - `data/` dan `models/` tinggal di mesin masing-masing dan tidak masuk git. `docs/` (materi kuliah) juga tidak, karena memuat data pribadi.
 - Isi `data/raw/` tidak diubah setelah diunduh. Kode pihak ketiga di dalamnya tidak dijalankan.
-- Kolom teks soal dan teks jawaban tidak pernah dimuat. Keluaran notebook, gambar, dan log hanya memuat agregat dan ID samaran; `tests/test_notebook_outputs.py` memindai keluaran notebook terhadap teks mentah.
+- Kolom teks jawaban tidak pernah dimuat. Teks soal hanya dimuat oleh server demo untuk layar latihan (lihat Demo web), tidak oleh notebook atau pelatihan. Keluaran notebook, gambar, dan log hanya memuat agregat dan ID samaran; `tests/test_notebook_outputs.py` memindai keluaran notebook terhadap teks mentah.
 - Ke Colab hanya dikirim `sequences.npz`, yaitu array angka tanpa teks. Tidak ada token Hugging Face di VM dan tidak ada salinan ke Google Drive.
 - Hanya untuk keperluan non-komersial; data dihapus setelah penelitian selesai; tidak dipakai untuk mengenali ulang siswa.
 
@@ -142,7 +164,7 @@ Dataset berlisensi CC BY-NC 4.0 dan terikat perjanjian penggunaan data.
 
 ## Pekerjaan berikutnya
 
-1. Memutuskan stack frontend dan membangun tampilan guru di atas API (`reports/api/openapi.json`).
+1. Mengujikan demo web kepada guru dan siswa, lalu memutuskan apakah teks soal boleh tampil di luar kelompok.
 2. Mencocokkan dua angka konteks dan teks Capaian Pembelajaran dengan dokumen resmi sebelum dikutip di laporan.
 3. Mengumpulkan data siswa Indonesia dengan waktu mulai dan waktu selesai tercatat terpisah, lalu melatih dan menilai ulang.
 4. Menyiapkan pemantauan kinerja dan kalibrasi ulang berkala.

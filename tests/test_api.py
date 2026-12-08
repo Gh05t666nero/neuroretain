@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -304,6 +305,26 @@ def test_practice_is_refused_off_this_machine_or_without_a_bank(model_dir, bank,
         answer = no_bank.get("/v1/students/stu_001/practice-item", params=skill)
         problem(answer, 503, "practice-unavailable")
         assert not any(s["practice_items"] for s in no_bank.get("/v1/skills").json()["items"])
+
+
+def test_demo_web_is_served_and_needs_no_internet(client):
+    page = client.get("/")
+    assert page.status_code == 200 and 'lang="id"' in page.text
+    assets = [
+        a for a in re.findall(r'(?:src|href)="([^"]+)"', page.text) if not a.startswith("data:")
+    ]
+    assert {"vendor/material.js", "vendor/theme.css", "app.js", "app.css"} <= set(assets)
+    for asset in assets:
+        assert "//" not in asset and client.get(f"/{asset}").status_code == 200, asset
+    for own in (
+        "app.js",
+        "app.css",
+        "vendor/theme.css",
+    ):  # material.js hanya memuat URL di komentar lisensi
+        assert "://" not in client.get(f"/{own}").text, own
+    assert client.get("/vendor/roboto-latin.woff2").status_code == 200
+    assert client.get("/v1/health").status_code == 200  # berkas statis tidak menutupi API
+    assert client.get("/docs").status_code == 200
 
 
 def test_missing_model_is_reported_as_a_problem(tmp_path):
