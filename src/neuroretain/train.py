@@ -85,7 +85,11 @@ def train_run(run: dict, arrays: dict, out_dir: Path, provenance: dict) -> dict:
         verbose=2,
         callbacks=[
             keras.callbacks.EarlyStopping(
-                monitor="val_auc", mode="max", patience=cfg["patience"], restore_best_weights=True
+                monitor="val_auc",
+                mode="max",
+                patience=cfg["patience"],
+                min_delta=cfg["min_delta"],
+                restore_best_weights=True,
             ),
             keras.callbacks.ReduceLROnPlateau(
                 monitor="val_auc", mode="max", factor=0.5, patience=2, min_lr=1e-5

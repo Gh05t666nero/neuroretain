@@ -53,9 +53,12 @@ TRAIN_DEFAULTS = {
     "embed_dim": 64,
     "dropout": 0.2,
     "batch_size": 64,
-    "epochs": 40,
+    # Batas atas saja; yang menghentikan pelatihan adalah EarlyStopping. Dengan batas 40,
+    # sebagian besar run berhenti di batas itu saat AUC validasi masih naik.
+    "epochs": 150,
     "learning_rate": 1e-3,
     "patience": 5,
+    "min_delta": 1e-4,  # perbaikan AUC validasi yang lebih kecil dari ini tidak dihitung
     "seed": SEED,
 }
 

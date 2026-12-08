@@ -74,6 +74,25 @@ def classification_metrics(y, p, threshold: float = 0.5) -> dict[str, float]:
     }
 
 
+def _weighted_auc(y, p):
+    """Return a function mapping row weights to the weighted ROC AUC (ties count half).
+
+    The scores are sorted once, so each call is linear in the number of rows.
+    With integer weights it equals the AUC of the rows repeated that many times.
+    """
+    _, group = np.unique(p, return_inverse=True)
+    n_groups = int(group.max()) + 1
+    positive = y == 1
+
+    def auc(weight):
+        pos = np.bincount(group[positive], weight[positive], n_groups)
+        neg = np.bincount(group[~positive], weight[~positive], n_groups)
+        below = np.cumsum(neg) - neg
+        return float((pos * (below + 0.5 * neg)).sum() / (pos.sum() * neg.sum()))
+
+    return auc
+
+
 def bootstrap_auc(
     y,
     predictions: dict[str, np.ndarray],
@@ -87,18 +106,15 @@ def bootstrap_auc(
     models are scored on the same resample (paired comparison).
     """
     y = np.asarray(y, int)
-    order = np.argsort(students, kind="stable")
-    y = y[order]
-    preds = {name: np.asarray(p)[order] for name, p in predictions.items()}
-    _, starts, counts = np.unique(
-        np.asarray(students)[order], return_index=True, return_counts=True
-    )
+    _, student_index = np.unique(np.asarray(students), return_inverse=True)
+    n_students = int(student_index.max()) + 1
+    scorers = {name: _weighted_auc(y, np.asarray(p)) for name, p in predictions.items()}
     rng = np.random.default_rng(seed)
     samples = []
     for _ in range(n_samples):
-        pick = rng.integers(0, len(starts), len(starts))
-        rows = np.concatenate([np.arange(starts[i], starts[i] + counts[i]) for i in pick])
-        samples.append({name: roc_auc_score(y[rows], p[rows]) for name, p in preds.items()})
+        times_drawn = np.bincount(rng.integers(0, n_students, n_students), minlength=n_students)
+        weight = times_drawn[student_index].astype(float)
+        samples.append({name: scorer(weight) for name, scorer in scorers.items()})
     return pd.DataFrame(samples)
 
 

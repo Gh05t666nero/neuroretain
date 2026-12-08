@@ -51,3 +51,15 @@ def test_bootstrap_resamples_whole_students_and_pairs_the_models():
     low, high = interval(samples["good"])
     assert low < roc_auc_score(y, good) < high
     assert interval(samples["good"] - samples["noise"])[0] > 0
+
+
+def test_weighted_auc_equals_sklearn_on_repeated_rows_with_ties():
+    from neuroretain.evaluate import _weighted_auc
+
+    rng = np.random.default_rng(4)
+    y = rng.integers(0, 2, 5000)
+    p = np.round(np.clip(y * 0.2 + rng.random(5000) * 0.8, 0, 1), 1)  # banyak nilai kembar
+    weight = rng.integers(0, 4, 5000)
+    repeated = np.repeat(np.arange(5000), weight)
+    expected = roc_auc_score(y[repeated], p[repeated])
+    assert abs(_weighted_auc(y, p)(weight.astype(float)) - expected) < 1e-12
