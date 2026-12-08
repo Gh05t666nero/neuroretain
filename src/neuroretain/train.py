@@ -14,6 +14,7 @@ from pathlib import Path
 
 import keras
 import numpy as np
+import tensorflow as tf
 from sklearn.metrics import log_loss, roc_auc_score
 
 from neuroretain import config
@@ -44,13 +45,16 @@ def train_run(run: dict, arrays: dict, out_dir: Path, provenance: dict) -> dict:
     """Train one configuration, save weights, predictions and a JSON run record."""
     cfg = {**config.TRAIN_DEFAULTS, **run}
     out_dir.mkdir(parents=True, exist_ok=True)
+    if not (out_dir / "backup").exists():  # mulai dari nol: buang riwayat run yang gagal
+        (out_dir / "history.csv").unlink(missing_ok=True)
     keras.utils.set_random_seed(cfg["seed"])
     net, _ = build_networks(
         int(arrays["n_skills"]), int(arrays["n_items"]), seq_len=arrays["y"].shape[1], **cfg
     )
     net.compile(
         optimizer=keras.optimizers.Adam(cfg["learning_rate"]),
-        loss="binary_crossentropy",
+        # Rata-rata atas langkah asli saja; bawaan Keras ikut membagi dengan posisi padding.
+        loss=keras.losses.BinaryCrossentropy(reduction="mean_with_sample_weight"),
         weighted_metrics=[keras.metrics.AUC(num_thresholds=1000, name="auc")],
     )
     rows = {name: np.flatnonzero(arrays["split"] == name) for name in config.SPLITS}
@@ -114,6 +118,7 @@ def train_run(run: dict, arrays: dict, out_dir: Path, provenance: dict) -> dict:
             "numpy": np.__version__,
             "backend": keras.backend.backend(),
         },
+        "gpu": bool(tf.config.list_physical_devices("GPU")),
         "metrics": metrics,
         "epochs_run": len(history),
         "seconds": round(time.time() - started, 1),
