@@ -14,10 +14,9 @@ def _find_root() -> Path:
 
 ROOT = _find_root()
 RAW_DIR = ROOT / "data" / "raw" / "foundational_assist" / "Data"
-INTERIM_DIR = ROOT / "data" / "interim"
 PROCESSED_DIR = ROOT / "data" / "processed"
 MODELS_DIR = ROOT / "models"
-FIGURES_DIR = ROOT / "reports" / "figures"
+FIGURES_DIR = ROOT / "docs" / "figures"
 
 SEED = 42
 
@@ -34,48 +33,6 @@ SESSION_GAP_EDGES_HOURS = (6, 24, 72, 168, 720)  # ember 1..6; 0 = belum ada riw
 SKILL_GAP_EDGES_HOURS = (6, 24, 72, 168, 336, 720, 2160)  # ember 1..8; 0 = belum pernah
 N_SESSION_GAP_BUCKETS = len(SESSION_GAP_EDGES_HOURS) + 2
 N_SKILL_GAP_BUCKETS = len(SKILL_GAP_EDGES_HOURS) + 2
-MAX_COUNT_BUCKET = 7  # floor(log2(n + 1)) dipotong di sini
-MAX_HINT_COUNT = 3
-MAX_SKILLS_PER_ITEM = 3
-
-# Kesulitan soal: rata-rata benar di data latih, disusutkan ke rata-rata skill-nya.
-DIFFICULTY_PRIOR_COUNT = 10.0
-
-# Tingkat informasi yang dipakai bersama oleh model klasik dan model saraf.
-FEATURE_LEVELS = ("skill", "item", "time")
-
-TRAIN_DEFAULTS = {
-    "level": "time",
-    "cell": "gru",
-    "head": "mlp",
-    "item_id": False,
-    "hidden": 128,
-    "embed_dim": 64,
-    "dropout": 0.2,
-    "batch_size": 64,
-    # Batas atas saja; yang menghentikan pelatihan adalah EarlyStopping. Dengan batas 40,
-    # sebagian besar run berhenti di batas itu saat AUC validasi masih naik.
-    "epochs": 150,
-    "learning_rate": 1e-3,
-    "patience": 5,
-    "min_delta": 1e-4,  # perbaikan AUC validasi yang lebih kecil dari ini tidak dihitung
-    "seed": SEED,
-}
-
-HORIZONS_DAYS = (0, 1, 7, 30)
-BOOTSTRAP_SAMPLES = 1000
-ECE_BINS = 15
-
-# Label ember jeda untuk tabel dan gambar (indeks = nilai ember).
-SESSION_GAP_LABELS = (
-    "awal riwayat",
-    "< 6 jam",
-    "6–24 jam",
-    "1–3 hari",
-    "3–7 hari",
-    "7–30 hari",
-    "> 30 hari",
-)
 SKILL_GAP_LABELS = (
     "belum pernah",
     "< 6 jam",
@@ -87,11 +44,49 @@ SKILL_GAP_LABELS = (
     "30–90 hari",
     "> 90 hari",
 )
+MAX_COUNT_BUCKET = 7  # floor(log2(n + 1)) dipotong di sini
+MAX_HINT_COUNT = 3
+MAX_SKILLS_PER_ITEM = 3
 
-# API demo. Horizon di atas dua minggu ditolak karena evaluasi tidak mendukungnya
-# (notebook 05 bagian 5); ambang ulang 0,5 adalah asumsi dari simulasi notebook 07.
-API_DEFAULT_HORIZONS_DAYS = (0, 7)
-API_MAX_HORIZON_DAYS = 14
-API_MAX_HISTORY = 1000
+# Kesulitan soal: rata-rata benar di data latih, disusutkan ke rata-rata skill-nya.
+DIFFICULTY_PRIOR_COUNT = 10.0
+
+# Tangga informasi fitur tabular; jaringan hanya memakai "item" dan "time".
+FEATURE_LEVELS = ("skill", "item", "time")
+
+TRAIN_DEFAULTS = {
+    "level": "time",
+    "cell": "gru",
+    "head": "mlp",
+    "hidden": 128,
+    "embed_dim": 64,
+    "dropout": 0.2,
+    "batch_size": 64,
+    "epochs": 150,  # batas atas saja; yang menghentikan pelatihan adalah EarlyStopping
+    "learning_rate": 1e-3,
+    "patience": 5,
+    "min_delta": 1e-4,  # perbaikan AUC validasi yang lebih kecil dari ini tidak dihitung
+    "seed": SEED,
+}
+
+# Run yang dilatih: nama folder di models/runs -> penyimpangan dari TRAIN_DEFAULTS.
+RUNS = {
+    "time_simple_rnn": {"cell": "simple_rnn"},
+    "time_lstm": {"cell": "lstm"},
+    "time_gru_s42": {},
+    "time_gru_s43": {"seed": 43},
+    "time_gru_s44": {"seed": 44},
+    "item_gru": {"level": "item"},
+    "time_gru_monotone": {"head": "monotone"},
+}
+
+BOOTSTRAP_SAMPLES = 1000
+ECE_BINS = 15
+
+# Horizon perkiraan (hari). Di atas dua minggu ditolak: data evaluasi tidak mendukungnya.
+HORIZONS_DAYS = (0, 7)
+MAX_HORIZON_DAYS = 14
+
+# Demo web. Ambang ulang adalah asumsi yang bisa diubah guru di layar, bukan hasil validasi.
 REVIEW_BELOW = 0.5
 DEMO_STUDENTS = 30

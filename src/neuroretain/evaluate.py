@@ -1,4 +1,4 @@
-"""Metrik, kalibrasi, dan selang kepercayaan untuk semua model."""
+"""Metrik, kalibrasi, dan bootstrap AUC untuk semua model."""
 
 import numpy as np
 import pandas as pd
@@ -25,15 +25,6 @@ def expected_calibration_error(y, p, n_bins: int = config.ECE_BINS) -> float:
     return float(gap.sum() / count.sum())
 
 
-def reliability_table(y, p, n_bins: int = config.ECE_BINS) -> pd.DataFrame:
-    """Return mean prediction, observed rate and count per probability bin."""
-    frame = pd.DataFrame({"y": np.asarray(y, float), "p": np.asarray(p, float)})
-    frame["bin"] = np.minimum((frame["p"] * n_bins).astype(int), n_bins - 1)
-    return frame.groupby("bin").agg(
-        predicted=("p", "mean"), observed=("y", "mean"), n=("y", "size")
-    )
-
-
 def fit_temperature(y, p) -> float:
     """Fit a temperature T on validation data so that sigmoid(logit(p) / T) is calibrated."""
     y = np.asarray(y, float)
@@ -48,13 +39,6 @@ def apply_temperature(p, temperature: float) -> np.ndarray:
     """Rescale probabilities with a fitted temperature."""
     p = np.clip(np.asarray(p, float), EPS, 1 - EPS)
     return 1 / (1 + np.exp(-np.log(p / (1 - p)) / temperature))
-
-
-def choose_threshold(y, p) -> float:
-    """Return the validation threshold that maximises macro-F1."""
-    grid = np.linspace(0.2, 0.8, 61)
-    scores = [f1_score(y, np.asarray(p) >= t, average="macro") for t in grid]
-    return float(grid[int(np.argmax(scores))])
 
 
 def classification_metrics(y, p, threshold: float = 0.5) -> dict[str, float]:
@@ -116,29 +100,3 @@ def bootstrap_auc(
         weight = times_drawn[student_index].astype(float)
         samples.append({name: scorer(weight) for name, scorer in scorers.items()})
     return pd.DataFrame(samples)
-
-
-def interval(samples, level: float = 0.95) -> tuple[float, float]:
-    """Return the percentile interval of bootstrap samples."""
-    low, high = np.quantile(samples, [(1 - level) / 2, (1 + level) / 2])
-    return float(low), float(high)
-
-
-def slice_metrics(
-    frame: pd.DataFrame, by: str, prediction: str, min_rows: int = 200
-) -> pd.DataFrame:
-    """Return AUC, observed and predicted rate per value of ``by``."""
-    rows = []
-    for value, group in frame.groupby(by, observed=True):
-        if len(group) < min_rows or group["correct"].nunique() < 2:
-            continue
-        rows.append(
-            {
-                by: value,
-                "n": len(group),
-                "auc": roc_auc_score(group["correct"], group[prediction]),
-                "observed": group["correct"].mean(),
-                "predicted": group[prediction].mean(),
-            }
-        )
-    return pd.DataFrame(rows).set_index(by)

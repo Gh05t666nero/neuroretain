@@ -4,11 +4,9 @@ from sklearn.metrics import roc_auc_score
 from neuroretain.evaluate import (
     apply_temperature,
     bootstrap_auc,
-    choose_threshold,
     classification_metrics,
     expected_calibration_error,
     fit_temperature,
-    interval,
 )
 
 
@@ -38,7 +36,6 @@ def test_metrics_flag_a_leaked_label_and_stay_at_chance_for_noise():
     assert abs(classification_metrics(y, rng.random(20_000))["auc"] - 0.5) < 0.02
     leaked = classification_metrics(y, y * 0.9 + 0.05)
     assert leaked["auc"] == 1.0 and leaked["accuracy"] == 1.0
-    assert 0.2 <= choose_threshold(y, y * 0.4 + 0.3) <= 0.8
 
 
 def test_bootstrap_resamples_whole_students_and_pairs_the_models():
@@ -48,9 +45,9 @@ def test_bootstrap_resamples_whole_students_and_pairs_the_models():
     good = np.clip(y * 0.3 + rng.random(len(y)) * 0.7, 0, 1)
     samples = bootstrap_auc(y, {"good": good, "noise": rng.random(len(y))}, students, n_samples=200)
     assert samples.shape == (200, 2)
-    low, high = interval(samples["good"])
+    low, high = np.quantile(samples["good"], [0.025, 0.975])
     assert low < roc_auc_score(y, good) < high
-    assert interval(samples["good"] - samples["noise"])[0] > 0
+    assert np.quantile(samples["good"] - samples["noise"], 0.025) > 0
 
 
 def test_weighted_auc_equals_sklearn_on_repeated_rows_with_ties():

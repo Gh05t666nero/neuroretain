@@ -30,7 +30,6 @@ ROW_FEATURES = (
     "prev_saw_answer",
     "total_hint",
     "total_saw_answer",
-    "skill_gap_strict",
 )
 
 # Fitur tabular kumulatif per tingkat informasi (lihat config.FEATURE_LEVELS).
@@ -84,16 +83,6 @@ class Encoding:
     def n_skills(self) -> int:
         """Number of known skills (index 0 is reserved for padding)."""
         return len(self.skill_ids)
-
-    def to_arrays(self) -> dict[str, np.ndarray]:
-        """Return the encoding as plain arrays for ``np.savez``."""
-        return {**self.__dict__, "global_mean": np.float64(self.global_mean)}
-
-    @classmethod
-    def from_arrays(cls, arrays) -> "Encoding":
-        """Rebuild an encoding saved with :meth:`to_arrays`."""
-        fields = {name: np.asarray(arrays[name]) for name in cls.__dataclass_fields__}
-        return cls(**{**fields, "global_mean": float(fields["global_mean"])})
 
 
 def _logit(p):
@@ -177,10 +166,6 @@ class StudentState:
             reference = time if gap >= SESSION_GAP else self.last_time
         gaps = [reference - self.skill_last[s] for s in skills if s in self.skill_last]
         skill_gap = 1 + bisect_right(SKILL_EDGES, max(min(gaps), 0.0)) if gaps else 0
-        # Kontrol saja (bukan input model): jeda skill yang sama sekali tidak memakai
-        # waktu selesai soal ini, untuk mengukur sisa rembesan pada skill_gap.
-        strict = [self.last_time - self.skill_last[s] for s in skills if s in self.skill_last]
-        skill_gap_strict = 1 + bisect_right(SKILL_EDGES, max(min(strict), 0.0)) if strict else 0
         n = max(len(skills), 1)
         recent = self.recent
         return (
@@ -196,7 +181,6 @@ class StudentState:
             self.prev_saw_answer,
             self.total_hint,
             self.total_saw_answer,
-            skill_gap_strict,
         )
 
     def update(self, skills, correct: int, hint_count: int, saw_answer: int, time: float) -> None:
@@ -234,13 +218,7 @@ def count_bucket(attempts):
 
 
 def build_feature_table(interactions, encoding: Encoding):
-    """Add every row-level feature to split interactions (sorted by student, time).
-
-    Also carries columns that exist only to demonstrate or bound leakage and
-    are never model inputs: ``leaky_gap_seconds`` (difference of the target's
-    own end time), ``lag_gap`` (the previous step's session-gap bucket) and
-    ``skill_gap_strict`` (skill gap that never uses the target's end time).
-    """
+    """Add every row-level feature to split interactions (sorted by student, time)."""
     index_of = {p: i + 1 for i, p in enumerate(encoding.problem_ids)}
     df = interactions.copy()
     df["item"] = df["problem_id"].map(index_of).astype("int32")
@@ -261,7 +239,7 @@ def build_feature_table(interactions, encoding: Encoding):
     for column, name in enumerate(ROW_FEATURES):
         df[name] = features[:, column]
     df[["recent5", "recent20"]] = df[["recent5", "recent20"]].fillna(encoding.global_mean)
-    for name in ("session_gap", "skill_gap", "skill_gap_strict", "prev_hint", "prev_saw_answer"):
+    for name in ("session_gap", "skill_gap", "prev_hint", "prev_saw_answer"):
         df[name] = df[name].astype("int8")
 
     item = df["item"].to_numpy()
@@ -280,10 +258,6 @@ def build_feature_table(interactions, encoding: Encoding):
     df["log_total_saw_answer"] = np.log1p(df["total_saw_answer"])
     df["count_bucket"] = count_bucket(df["skill_attempts"])
     df["position"] = df.groupby("student", sort=False).cumcount().astype("int32")
-
-    same_student = df["student"].eq(df["student"].shift())
-    df["leaky_gap_seconds"] = df["end_time"].diff().dt.total_seconds().where(same_student)
-    df["lag_gap"] = df["session_gap"].shift().where(same_student, 0).astype("int8")
     return df.reset_index(drop=True)
 
 
@@ -332,11 +306,9 @@ def build_sequences(table, encoding: Encoding) -> dict[str, np.ndarray]:
         "y": pad(correct, np.float32),
         "weight": pad(np.ones(len(table)), np.float32),
         "q_skills": pad(skills, np.int16),
-        "q_item": pad(item, np.int16),
         "q_num": pad(numeric, np.float32),
         "q_cat": pad(category, np.int8),
         "h_inter": pad(interaction, np.int16, shift=True),
-        "h_item": pad(item + (encoding.n_items + 1) * correct, np.int16, shift=True),
         "h_num": pad(history_numeric, np.float32, shift=True),
         "h_gap": pad(table["session_gap"].to_numpy(), np.int8, shift=True),
     }

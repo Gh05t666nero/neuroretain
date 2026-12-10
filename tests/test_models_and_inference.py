@@ -16,24 +16,15 @@ from neuroretain.train import network_inputs, train_run
 @pytest.mark.parametrize(
     "options",
     [
-        {"level": "skill", "cell": "simple_rnn"},
+        {"level": "item", "cell": "simple_rnn"},
         {"level": "item", "cell": "lstm"},
         {"level": "time", "cell": "gru"},
         {"level": "time", "cell": "gru", "head": "monotone"},
-        {"level": "time", "cell": "gru", "item_id": True},
-        {"level": "time", "cell": "attention"},
     ],
 )
 def test_prediction_at_t_cannot_see_inputs_after_t(pipeline, options):
     arrays = arrays_of(pipeline)
-    net, infer_net = build_networks(
-        arrays["n_skills"],
-        arrays["n_items"],
-        hidden=16,
-        embed_dim=16,
-        seq_len=arrays["y"].shape[1],
-        **options,
-    )
+    net, infer_net = build_networks(arrays["n_skills"], hidden=16, embed_dim=16, **options)
     rows = np.arange(4)
     x = network_inputs(net, arrays, rows)
     base = net.predict(x, verbose=0)
@@ -55,20 +46,17 @@ def test_prediction_at_t_cannot_see_inputs_after_t(pipeline, options):
     np.testing.assert_allclose(base[:, t], net.predict(other, verbose=0)[:, t], atol=1e-6)
 
     # Jaringan inferensi (riwayat sampai t, satu kueri) = jaringan latih di posisi t.
-    if infer_net is not None:
-        single = {
-            name: values[:, : t + 1] if name.startswith("h_") else values[:, t : t + 1]
-            for name, values in x.items()
-        }
-        twin = infer_net.predict(single, verbose=0)[:, 0]
-        np.testing.assert_allclose(base[:, t, 0], twin, atol=1e-6)
+    single = {
+        name: values[:, : t + 1] if name.startswith("h_") else values[:, t : t + 1]
+        for name, values in x.items()
+    }
+    twin = infer_net.predict(single, verbose=0)[:, 0]
+    np.testing.assert_allclose(base[:, t, 0], twin, atol=1e-6)
 
 
 def test_monotone_head_never_rises_with_the_skill_gap(pipeline):
     arrays = arrays_of(pipeline)
-    net, _ = build_networks(
-        arrays["n_skills"], arrays["n_items"], head="monotone", hidden=16, embed_dim=16
-    )
+    net, _ = build_networks(arrays["n_skills"], head="monotone", hidden=16, embed_dim=16)
     x = network_inputs(net, arrays, np.arange(6))
     previous = None
     for bucket in range(1, config.N_SKILL_GAP_BUCKETS):
@@ -86,9 +74,7 @@ def test_test_rows_cannot_change_the_trained_model(pipeline, trained, tmp_path):
     rng = np.random.default_rng(0)
     for name in ("y", "h_inter", "h_num", "h_gap", "q_skills", "q_num", "q_cat"):
         arrays[name][test_rows] = rng.permutation(arrays[name][test_rows], axis=1)
-    record = train_run(
-        {**FAST, "level": "time"}, arrays, tmp_path, {"code_version": "t", "data_sha256": "t"}
-    )
+    record = train_run(FAST, arrays, tmp_path)
     assert record["metrics"] == trained[1]["metrics"]
     np.testing.assert_array_equal(
         np.load(tmp_path / "predictions.npz")["val_p"],
@@ -99,22 +85,23 @@ def test_test_rows_cannot_change_the_trained_model(pipeline, trained, tmp_path):
 def test_run_record_and_weights_reload(pipeline, trained):
     out, record = trained
     assert set(record["metrics"]) == {"train", "val"}  # metrik uji tidak dihitung saat latih
-    assert record["epochs_run"] == len(record["history"]["val_auc"]) >= 1
+    assert record["epochs_run"] == len(record["history"]["val_accuracy"]) >= 1
     assert json.loads((out / "run.json").read_text())["config"]["level"] == "time"
     arrays = arrays_of(pipeline)
-    build_networks(
-        arrays["n_skills"], arrays["n_items"], level="skill"
-    )  # menggeser penamaan lapisan
-    net, _, _ = load_networks(out, arrays["n_skills"], arrays["n_items"])
+    assert train_run(FAST, arrays, out) == record  # run selesai dimuat, tidak dilatih ulang
+    with pytest.raises(ValueError, match="konfigurasi lain"):
+        train_run({**FAST, "hidden": 8}, arrays, out)
+    build_networks(arrays["n_skills"], level="item")  # menggeser penamaan lapisan
+    net, _, _ = load_networks(out, arrays["n_skills"])
     saved = np.load(out / "predictions.npz")
     rows = np.flatnonzero(arrays["split"] == "val")
     p = net.predict(network_inputs(net, arrays, rows), verbose=0)[..., 0]
     np.testing.assert_allclose(p[arrays["weight"][rows] > 0], saved["val_p"], atol=1e-6)
     np.testing.assert_array_equal(arrays["row"][rows][arrays["weight"][rows] > 0], saved["val_row"])
-    held_out = np.concatenate([saved[f"{name}_row"] for name in ("val", "test", "test_future")])
     table = pipeline["table"]
-    assert set(table["split"].to_numpy()[held_out]) == {"val", "test", "test_future"}
-    assert len(held_out) == (table["split"] != "train").sum()
+    for name in config.SPLITS:  # tiap baris tabel masuk tepat satu bagian prediksi
+        assert set(table["split"].to_numpy()[saved[f"{name}_row"]]) == {name}
+    assert sum(len(saved[f"{name}_row"]) for name in config.SPLITS) == len(table)
 
 
 def history_of(pipeline, student: int, n: int) -> list[dict]:

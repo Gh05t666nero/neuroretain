@@ -1,48 +1,43 @@
 # neuroretain
 
-Sistem *knowledge tracing* untuk matematika SMP: dari riwayat jawaban seorang siswa, model memperkirakan peluang ia menjawab benar pada tiap keterampilan (skill), sekarang dan beberapa hari ke depan, supaya guru tahu siapa perlu mengulang apa.
+Sistem *knowledge tracing* untuk matematika SMP: dari riwayat jawaban seorang siswa, model memperkirakan peluang ia menjawab benar pada tiap keterampilan (skill), supaya guru tahu siapa perlu mengulang apa.
 
-Repo ini memuat tahap **model** (riset, pembersihan data, pelatihan, evaluasi, ekspor) **API HTTP**, dan **demo web** untuk guru dan siswa di atas API itu.
+Repo ini memuat satu notebook (dari data mentah sampai model), paket Python, API HTTP, dan demo web untuk guru dan siswa.
 
 ## Hasil
 
-Data: FoundationalASSIST (Worden dkk., 2026, arXiv:2602.00070), 1,7 juta jawaban dari 5.000 siswa kelas 6–8 di Amerika Serikat, 224 skill, 3.368 soal. Siswa tidak pernah muncul di lebih dari satu bagian data.
+Data: FoundationalASSIST (Worden dkk., 2026, arXiv:2602.00070), 1,7 juta jawaban dari 5.000 siswa kelas 6–8 di Amerika Serikat, 224 skill. Seorang siswa hanya ada di satu bagian data.
 
 | Model | AUC, siswa baru di masa yang sama | AUC, siswa baru di periode tak terlihat |
 |---|---|---|
 | Rata-rata per soal | 0,703 | 0,682 |
 | Regresi logistik dua fitur (lantai) | 0,783 | 0,763 |
+| Regresi logistik, informasi lengkap | 0,800 | 0,777 |
 | Gradient boosting, informasi lengkap | 0,807 | 0,782 |
 | **GRU, informasi lengkap (model akhir)** | **0,816** (selang 95%: 0,809–0,822) | **0,788** (0,783–0,793) |
 
-- Akurasi model akhir 74,8% lawan 61,3% bila selalu menebak "benar"; macro-F1 0,735.
-- Peluangnya meleset rata-rata 0,3 poin persentase pada masa yang sama dan 1,2 poin pada periode tak terlihat.
-- Yang paling menentukan adalah kesulitan soal (+0,031 AUC). Fitur waktu dan riwayat bantuan menambah +0,004. GRU mengungguli LSTM dan SimpleRNN; atensi dan embedding ID soal tidak membantu.
-- **Tentang retensi:** data hanya mendukung pernyataan rata-rata bahwa peluang benar sekitar 2 poin lebih rendah setelah satu sampai dua minggu tanpa berlatih. Kurva pudar per siswa dan pernyataan tentang jeda di atas dua minggu tidak didukung data (notebook 05 bagian 5).
+- Akurasi model akhir 75,3% lawan 61,3% bila selalu menebak "benar"; macro-F1 0,730.
+- Peluangnya meleset rata-rata 0,3 poin persentase pada masa yang sama dan 1,2 poin pada periode tak terlihat (ECE).
+- Yang paling menentukan adalah kesulitan soal: regresi logistik naik dari 0,737 ke 0,799 AUC validasi begitu kesulitan soal ditambahkan. Fitur waktu dan riwayat bantuan menambah 0,003 sampai 0,004.
+- Pada informasi yang sama, GRU (0,817 AUC validasi) dan LSTM (0,816) setara; selisihnya seukuran sebaran antarseed. SimpleRNN tertinggal (0,811).
+- **Tentang retensi:** proporsi benar teramati 62,8% bila skill dilatih kurang dari sehari sebelumnya dan 58,0% setelah lebih dari seminggu. Ini data pengamatan dan bukan laju lupa; model ini memperkirakan skill yang belum dikuasai, bukan kapan siswa lupa (notebook bagian 4.2).
 - Model diekspor ke ONNX dan terbukti menghasilkan angka yang sama dengan model yang dinilai.
 
-Semua angka di atas berasal dari `notebooks/05_evaluation_and_retention.ipynb` dan tersimpan di `models/evaluation.json`.
+Semua angka berasal dari `notebooks/neuroretain.ipynb`; metrik model akhir ikut tersimpan di `models/neuroretain-v1/manifest.json`.
 
 ## Isi repo
 
 | Letak | Isi |
 |---|---|
-| `notebooks/01_data_audit.ipynb` | Audit data mentah dan uji kebocoran lewat jeda waktu |
-| `notebooks/02_cleaning_and_features.ipynb` | Pembersihan, pembagian data, fitur, pemetaan CCSS ke elemen Fase D |
-| `notebooks/03_classical_baselines.ipynb` | Lantai naif, regresi logistik, random forest, gradient boosting |
-| `notebooks/04_sequence_models.ipynb` | SimpleRNN, LSTM, GRU, atensi; pemilihan model dari data validasi |
-| `notebooks/05_evaluation_and_retention.ipynb` | Evaluasi uji, bootstrap, kalibrasi, irisan, pembacaan retensi |
-| `notebooks/06_export_and_inference.ipynb` | Ekspor ONNX, uji kesetaraan, contoh pemakaian antarmuka inferensi |
-| `notebooks/07_intelligent_system_analysis.ipynb` | Analisis sistem cerdas: lima elemen, tujuan berlapis, stok–aliran |
-| `src/neuroretain/` | Paket: `config` (path, seed, hyperparameter), `data`, `splits`, `features`, `models`, `train`, `evaluate`, `export`, `inference`, `plots`, `api` (API HTTP), `demo` (kelas sintetis), `practice` (bank soal latihan) |
+| `notebooks/neuroretain.ipynb` | Seluruh pekerjaan: (1) audit, pembersihan, pembagian data, fitur; (2) pembanding dan model klasik; (3) jaringan berulang; (4) evaluasi uji, kalibrasi, pembacaan retensi; (5) ekspor ONNX dan contoh inferensi; (6) analisis sistem cerdas |
+| `src/neuroretain/` | Paket: `config`, `data`, `splits`, `features`, `models`, `train`, `evaluate`, `export`, `inference`, `plots`, `api` (API HTTP), `demo` (kelas sintetis), `practice` (bank soal latihan) |
 | `src/neuroretain/web/` | Demo web: `index.html`, `app.js`, `app.css`, dan `vendor/` (Material Web, tema warna, fon) |
-| `tools/web-vendor/` | Skrip pembuat ulang isi `web/vendor/`; hanya perlu saat versi Material diganti |
-| `reports/api/openapi.json` | Kontrak API untuk tim frontend; diuji sama dengan aplikasinya |
 | `src/neuroretain/resources/ccss_to_fase_d.csv` | Tabel asumsi pemetaan CCSS ke elemen Fase D, dengan alasan per baris |
-| `scripts/` | `make_runs.py` (daftar run pelatihan) dan `colab_train.py` (dijalankan di VM Colab) |
-| `tests/` | Pengujian encoding urutan, pembagian data, jendela fitur, jeda, kebocoran, kesetaraan ONNX, dan pemindai keluaran notebook |
-| `reports/figures/` | Gambar untuk laporan dan presentasi (hanya agregat) |
-| `data/`, `models/`, `docs/` | **Tidak masuk git** (lihat aturan data) |
+| `docs/figures/` | Sepuluh gambar keluaran notebook (hanya agregat) |
+| `docs/api/openapi.json` | Kontrak API; diuji sama dengan aplikasinya |
+| `tests/` | Pengujian fitur bebas bocor, pembagian data, model, kesetaraan ONNX, API, dan pemindai keluaran notebook |
+| `tools/web-vendor/` | Skrip pembuat ulang isi `web/vendor/`; hanya perlu saat versi Material diganti |
+| `data/`, `models/`, isi `docs/` selain dua folder di atas | **Tidak masuk git** (lihat aturan data) |
 
 ## Memakai model
 
@@ -55,117 +50,97 @@ hasil = predictor.predict_mastery(
         {"problem_id": 123, "correct": 1, "end_time": "2026-03-10T08:00:00"},
         {"skill_ids": [45], "correct": 0, "end_time": "2026-03-10T08:05:00", "hint_count": 1},
     ],
-    horizons_days=(0, 1, 7),
+    horizons_days=(0, 7),
 )
 ```
 
-Hasilnya satu entri per skill: pengenal skill, elemen Fase D, jumlah latihan, hari sejak latihan terakhir, dan peluang benar terkalibrasi untuk tiap horizon. Inferensi hanya membutuhkan NumPy dan ONNX Runtime. Lapisan web yang tidak memakai Python bisa menjalankan `model.onnx` langsung; semua aturan pengisian input ada di `manifest.json`.
+Hasilnya satu entri per skill: pengenal skill, elemen Fase D, jumlah latihan, hari sejak latihan terakhir, dan peluang benar terkalibrasi untuk tiap horizon. Inferensi hanya membutuhkan NumPy dan ONNX Runtime; semua aturan pengisian input ada di `manifest.json`.
 
-Tiga hal yang perlu diketahui perancang antarmuka (rinciannya di notebook 05 dan 06):
+Tiga hal yang perlu diketahui perancang antarmuka (notebook bagian 4.3 dan 5):
 
 1. Perkiraan per skill banyak dipengaruhi performa umum terakhir siswa. Tampilkan bersama jumlah latihan, jumlah benar, dan kapan terakhir dilatih.
-2. Horizon di atas tujuh hari jangan ditampilkan sebagai kurva pudar.
-3. Skill tanpa soal yang dikenal data latih mengembalikan `None`.
+2. Horizon di atas 14 hari tidak didukung, dan tidak ada kurva pudar per siswa.
+3. Skill tanpa soal yang dikenal data latih mengembalikan `None`; skill yang belum pernah dilatih hanya punya perkiraan awal.
 
-## API untuk demo web
+## API dan demo web
 
 ```
 uv sync --all-extras
 uv run fastapi dev src/neuroretain/api.py
 ```
 
-Dokumentasi interaktif ada di `http://127.0.0.1:8000/docs`. API membaca model dari `models/neuroretain-v1` (atau dari variabel lingkungan `NEURORETAIN_MODEL_DIR`); tanpa model, semua endpoint menjawab 503 dengan penjelasan.
+Demo ada di `http://127.0.0.1:8000/` dan dokumentasi interaktif di `/docs`. Server membaca model dari `models/neuroretain-v1` (atau `NEURORETAIN_MODEL_DIR`) dan berhenti dengan pesan jelas bila folder itu tidak ada.
 
 | Endpoint | Guna |
 |---|---|
-| `GET /v1/health`, `GET /v1/model`, `GET /v1/skills` | Tanda hidup, kartu model, katalog skill |
-| `POST /v1/mastery-estimates` | Riwayat satu siswa → perkiraan per skill; tidak menyimpan apa pun |
-| `GET /v1/classes`, `GET /v1/classes/{class_id}/students` | Kelas demo dan daftar siswa dengan ringkasan per elemen |
-| `GET /v1/classes/{class_id}/review-recommendations` | Siapa perlu mengulang apa |
-| `GET /v1/students/{student_id}`, `.../mastery`, `.../interactions`, `.../interactions/{interaction_id}` | Ringkasan, perkiraan, riwayat, dan satu jawaban dari riwayat seorang siswa |
-| `POST /v1/students/{student_id}/interactions` | Menambah satu jawaban |
-| `GET /v1/students/{student_id}/review-recommendations` | Skill yang disarankan diulang satu siswa |
-| `GET /v1/students/{student_id}/practice-item?skill_id=` | Satu soal latihan pilihan ganda tanpa kuncinya, dengan tiket sekali pakai |
-| `POST /v1/students/{student_id}/practice-answers` | Menilai jawaban di server dan mencatatnya sebagai interaksi |
+| `GET /v1/model` | Kartu model: metrik uji, keterbatasan |
+| `GET /v1/students` | Daftar siswa dengan ringkasan per elemen Fase D |
+| `GET /v1/students/{student_id}` | Satu siswa: semua skill, tanda perlu diulang, 50 jawaban terbaru |
+| `GET /v1/review?horizon_days=&below=` | Siapa perlu mengulang apa, dengan horizon (0–14 hari) dan ambang pilihan guru |
+| `GET /v1/students/{student_id}/practice?skill_id=` | Satu soal latihan pilihan ganda tanpa kuncinya |
+| `POST /v1/students/{student_id}/practice` | Menilai jawaban di server dan mencatatnya; kiriman ulang mengembalikan hasil pertama |
 
-- Kelas, siswa, dan riwayat di API adalah **data sintetis** yang dibuat ulang tiap server dinyalakan (`src/neuroretain/demo.py`). Data siswa asli tidak pernah masuk.
-- Horizon dibatasi 0–14 hari; di atas itu API menolak karena evaluasi tidak mendukungnya.
-- Semua galat berbentuk RFC 9457 (`application/problem+json`) dan menunjuk field yang salah.
-- API hanya untuk localhost dan tanpa autentikasi. Menaruhnya di hosting publik berarti artefak model keluar dari mesin, jadi perlu keputusan kelompok dan tinjauan lisensi lebih dulu.
-- Setelah mengubah endpoint, perbarui kontraknya: `uv run python -m neuroretain.api > reports/api/openapi.json`.
-- Dua endpoint latihan hanya melayani peramban di mesin yang sama (403 untuk yang lain) dan menjawab 503 bila `data/raw/` tidak ada; layar lain tetap jalan.
-
-## Demo web
-
-Server yang sama menyajikan demo di `http://127.0.0.1:8000/`. Tidak ada langkah build dan tidak perlu internet: semua berkas ada di `src/neuroretain/web/`.
-
-| Peran | Alur |
+| Peran | Alur di demo |
 |---|---|
-| Guru | **Kelas**: perkiraan rata-rata kelas, lima skill yang paling banyak perlu diulang, dan peta siswa × elemen Fase D; cari, urutkan, lalu pilih siswa untuk rincian per skill dan riwayatnya. **Perlu diulang**: pasangan siswa–skill di bawah ambang, dengan pilihan horizon dan ambang |
-| Siswa | Pilih nama samaran, lihat skill yang disarankan diulang beserta saran mulai dari mana, berlatih soal pilihan ganda, lalu lihat perkiraan sebelum dan sesudahnya |
-| Dosen | **Model**: metrik uji, cara membaca angka, keterbatasan, sumber data |
+| Guru | **Kelas**: perkiraan rata-rata kelas, lima skill yang paling banyak perlu diulang, peta siswa × elemen Fase D, rincian per siswa. **Perlu diulang**: pasangan siswa–skill di bawah ambang |
+| Siswa | Pilih nama samaran, lihat skill yang disarankan diulang, berlatih, lalu lihat perkiraan sebelum dan sesudahnya |
+| Dosen | **Model**: metrik uji, cara membaca angka, keterbatasan |
 
-- Tampilan memakai Material Design 3 lewat [Material Web](https://github.com/material-components/material-web) 2.5.0 (komponen resmi Google) dengan templat Lit. Tata letaknya mengikuti pedoman Material dan situs Material buatan Google yang dijadikan patokan (situs pedoman M3, Google Fonts, Google Trends): rel navigasi yang menjadi bilah bawah di layar sempit, isi di wadah bersudut besar di atas latar bertinta, saringan berupa chip, dan dua panel (daftar dan rincian) yang menjadi satu panel di layar sedang.
-- Semua perkiraan memakai satu skala warna lima tingkat, satu rona, makin gelap makin tinggi; angkanya selalu tertulis di dalam selnya, jadi warna tidak pernah menjadi satu-satunya pembawa informasi.
-- `web/vendor/` adalah hasil bangun, jangan disunting: `material.js` (Material Web dan Lit, Apache-2.0 dan BSD-3-Clause; ikon Material Symbols, Apache-2.0), `theme.css` (peran warna terang dan gelap yang diturunkan dari satu warna sumber, hijau papan tulis), serta fon Roboto dan Google Sans Flex (keduanya OFL-1.1). Membuat ulang: `cd tools/web-vendor && npm install --ignore-scripts && npm run build`.
-- **Soal latihan memakai teks soal asli dataset.** Teks itu dibaca dari `data/raw/` saat server menyala dan hanya dikirim ke peramban di mesin yang sama; tidak masuk git, kontrak API, log, atau pengujian. Menayangkan layar latihan kepada orang di luar kelompok, atau merekamnya, berarti teks soal keluar dari lingkup itu dan perlu keputusan kelompok. Untuk demo tanpa teks asli, arahkan `NEURORETAIN_PROBLEMS_CSV` ke berkas soal buatan sendiri dengan kolom yang sama.
-- Yang dipakai hanya soal pilihan ganda satu jawaban, bagian pertama, tanpa gambar, tabel, rumus, atau tautan (204 soal untuk 82 skill). Skill lain tetap tampil, tetapi tombol latihannya nonaktif.
-- Tanpa login dan tanpa penyimpanan: jawaban latihan hilang saat server dimatikan.
+- Kelas, siswa, dan riwayat adalah **data sintetis** yang dibuat ulang tiap server dinyalakan (`src/neuroretain/demo.py`). Tanpa login dan tanpa penyimpanan.
+- Ambang "perlu diulang" bawaan (0,5) adalah asumsi yang bisa diubah di layar, bukan hasil validasi.
+- **Soal latihan memakai teks soal asli dataset.** Teks itu dibaca dari `data/raw/` saat server menyala dan hanya dikirim ke peramban di mesin yang sama (403 untuk yang lain); tidak masuk git, kontrak API, log, atau pengujian. Menayangkan layar latihan kepada orang di luar kelompok berarti teks soal keluar dari lingkup itu dan perlu keputusan kelompok. Untuk demo tanpa teks asli, arahkan `NEURORETAIN_PROBLEMS_CSV` ke berkas soal buatan sendiri dengan kolom yang sama. Tanpa berkas soal, layar lain tetap jalan.
+- API hanya untuk localhost dan tanpa autentikasi.
+- Tampilan memakai [Material Web](https://github.com/material-components/material-web) 2.5.0 dengan templat Lit, tanpa langkah build. `web/vendor/` adalah hasil bangun; membuat ulang: `cd tools/web-vendor && npm install --ignore-scripts && npm run build`.
+- Setelah mengubah endpoint, perbarui kontraknya: `uv run python -X utf8 -m neuroretain.api > docs/api/openapi.json`.
 
 ## Menjalankan ulang
 
-Prasyarat: [uv](https://docs.astral.sh/uv/), akses ke dataset di Hugging Face, dan (untuk melatih jaringan) Google Colab.
+Prasyarat: [uv](https://docs.astral.sh/uv/) dan akses ke dataset di Hugging Face.
 
 ```
 uv sync --all-extras
 hf download ASSISTments/FoundationalASSIST --repo-type dataset --local-dir data/raw/foundational_assist
 uv run pytest
 uv run ruff check . && uv run ruff format --check .
+uv run jupyter nbconvert --to notebook --execute --inplace notebooks/neuroretain.ipynb
 ```
 
-Notebook dijalankan berurutan dari 01 sampai 07, misalnya:
-
-```
-uv run jupyter nbconvert --to notebook --execute --inplace notebooks/01_data_audit.ipynb
-```
-
-Notebook 01–03 menghitung semuanya di mesin lokal. Notebook 04–07 membaca hasil pelatihan dari `models/runs/`; pelatihannya sendiri dilakukan di Colab (GPU T4, sekitar 40 menit untuk 27 run):
+Notebook berjalan dari awal sampai akhir dalam beberapa menit **bila hasil pelatihan sudah ada** di `models/runs/`. Sel pelatihan melatih run yang belum ada dan memuat yang sudah selesai; run yang dilatih dengan data atau konfigurasi lain ditolak, bukan dipakai diam-diam. Di CPU satu run GRU memakan sekitar setengah jam (tujuh run sekitar empat jam), jadi pelatihan dijalankan di VM ber-GPU (Colab T4: sekitar 10 menit untuk semuanya):
 
 ```
 uv build --wheel
-uv run python scripts/make_runs.py 1 > runs.json
-# Unggah wheel dari dist/, data/processed/sequences.npz, dan runs.json ke /content/in di VM, lalu di VM:
-python colab_train.py <versi-kode>
-# Ambil /content/out ke models/runs/, jalankan notebook 04 sampai bagian 4 untuk memilih konfigurasi, lalu:
-uv run python scripts/make_runs.py 2 --cell gru --hidden 128 --dropout 0.2 > runs.json
-# Unggah runs.json yang baru, jalankan lagi colab_train.py, ambil hasilnya, matikan VM.
+# Jalankan notebook sampai akhir bagian 1 supaya data/processed/sequences.npz ada.
+# Unggah wheel dari dist/ dan sequences.npz ke /content/in di VM, lalu di VM:
+pip install --no-deps /content/in/neuroretain-*.whl
+python -c "import numpy as np; from pathlib import Path; from neuroretain import config, train; a = dict(np.load('/content/in/sequences.npz')); [train.train_run(run, a, Path('/content/out') / name) for name, run in config.RUNS.items()]"
+# Salin isi /content/out ke models/runs/, matikan VM, lalu jalankan notebook.
 ```
 
-Pelatihan bisa dilanjutkan bila terputus: run yang sudah punya `run.json` dilewati dan run yang terpotong melanjutkan dari *checkpoint*. Tiap run meninggalkan `run.json` (konfigurasi, versi kode, hash data, metrik, riwayat pelatihan). Versi Python dan pustaka dikunci sama dengan runtime Colab (`pyproject.toml`, `uv.lock`), dan `colab_train.py` berhenti bila versinya berbeda.
+Versi Python dan pustaka dikunci sama dengan runtime Colab (`pyproject.toml`, `uv.lock`) supaya bobot yang dilatih di sana bisa dimuat di sini; notebook bagian 5 memeriksa bahwa bobot yang dimuat ulang mereproduksi prediksi yang dinilai.
 
 ## Aturan data
 
 Dataset berlisensi CC BY-NC 4.0 dan terikat perjanjian penggunaan data.
 
-- `data/` dan `models/` tinggal di mesin masing-masing dan tidak masuk git. `docs/` (materi kuliah) juga tidak, karena memuat data pribadi.
+- `data/` dan `models/` tinggal di mesin masing-masing dan tidak masuk git. Materi kuliah di `docs/` juga tidak, karena memuat data pribadi; hanya `docs/figures/` dan `docs/api/` yang terlacak.
 - Isi `data/raw/` tidak diubah setelah diunduh. Kode pihak ketiga di dalamnya tidak dijalankan.
-- Kolom teks jawaban tidak pernah dimuat. Teks soal hanya dimuat oleh server demo untuk layar latihan (lihat Demo web), tidak oleh notebook atau pelatihan. Keluaran notebook, gambar, dan log hanya memuat agregat dan ID samaran; `tests/test_notebook_outputs.py` memindai keluaran notebook terhadap teks mentah.
-- Ke Colab hanya dikirim `sequences.npz`, yaitu array angka tanpa teks. Tidak ada token Hugging Face di VM dan tidak ada salinan ke Google Drive.
+- Notebook dan pelatihan tidak pernah memuat kolom teks (jawaban siswa, isi soal). Teks soal hanya dimuat oleh server demo untuk layar latihan. Keluaran notebook dan gambar hanya memuat agregat dan ID samaran; `tests/test_notebook_outputs.py` memindai keluaran notebook terhadap teks mentah.
+- Ke Colab hanya dikirim wheel paket dan `sequences.npz`, yaitu array angka tanpa teks.
 - Hanya untuk keperluan non-komersial; data dihapus setelah penelitian selesai; tidak dipakai untuk mengenali ulang siswa.
 
 ## Keterbatasan
 
 - **Bukti konsep.** Data berasal dari siswa Amerika dengan standar CCSS. Pemetaan ke elemen Fase D adalah asumsi tertulis, dan belum ada bukti kinerja untuk siswa Indonesia.
-- **Kinerja turun seiring waktu**: 0,03 AUC pada siswa di periode baru, lalu sekitar 0,01 per tahun tanpa pelatihan ulang.
-- **Titik lemah**: siswa dengan riwayat sangat pendek, soal baru (model terlalu optimis sekitar 3 poin), dan pembedaan antarskill di dalam satu siswa.
-- **Retensi hanya terbaca kasar**, karena dataset hanya mencatat waktu selesai dan siswa yang kembali setelah jeda panjang tidak terpilih acak.
+- **Kinerja turun seiring waktu**: 0,027 AUC pada siswa di periode baru.
+- **Titik lemah**: sepuluh jawaban pertama seorang siswa (AUC 0,780), soal baru (model terlalu optimis sekitar 3 poin), dan pembedaan antarskill di dalam satu siswa (jarak teramati 14,6 poin dimampatkan menjadi 11,7).
+- **Retensi tidak terukur**, karena dataset hanya mencatat waktu selesai dan siswa yang kembali setelah jeda panjang tidak terpilih acak.
 - **Target model** adalah "benar pada percobaan pertama tanpa bantuan", wakil dari penguasaan.
-- **Dua angka konteks** di notebook 07 (rata-rata TKA 2026 dan numerasi 70,81%) baru bersumber dari pemberitaan media.
+- **Angka konteks Indonesia** di notebook bagian 6.1 (PISA 2025, TKA 2026, numerasi) berasal dari penelusuran sumber dan perlu dicocokkan dengan dokumen resminya sebelum dikutip di laporan.
 - Model yang diekspor adalah model yang dinilai; belum dilatih ulang dengan seluruh data.
 
 ## Pekerjaan berikutnya
 
 1. Mengujikan demo web kepada guru dan siswa, lalu memutuskan apakah teks soal boleh tampil di luar kelompok.
-2. Mencocokkan dua angka konteks dan teks Capaian Pembelajaran dengan dokumen resmi sebelum dikutip di laporan.
+2. Mencatat keputusan guru atas saran (terima, ganti, tolak) dan membatasi jumlah latihan per siswa.
 3. Mengumpulkan data siswa Indonesia dengan waktu mulai dan waktu selesai tercatat terpisah, lalu melatih dan menilai ulang.
-4. Menyiapkan pemantauan kinerja dan kalibrasi ulang berkala.
+4. Menyiapkan pemantauan kinerja dan pelatihan ulang berkala.

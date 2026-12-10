@@ -1,5 +1,6 @@
 """Ekspor model terlatih ke ONNX beserta manifest yang menjelaskan cara memakainya."""
 
+import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,15 +13,12 @@ from neuroretain import config
 from neuroretain.data import map_fase_d
 from neuroretain.features import Encoding
 from neuroretain.models import build_networks
-from neuroretain.train import file_sha256
 
 
-def load_networks(
-    run_dir: Path, n_skills: int, n_items: int, seq_len: int | None = None
-) -> tuple[keras.Model, keras.Model | None, dict]:
+def load_networks(run_dir: Path, n_skills: int) -> tuple[keras.Model, keras.Model, dict]:
     """Rebuild the networks of a finished run and load its trained weights."""
     record = json.loads((run_dir / "run.json").read_text())
-    train_net, infer_net = build_networks(n_skills, n_items, seq_len=seq_len, **record["config"])
+    train_net, infer_net = build_networks(n_skills, **record["config"])
     train_net.load_weights(run_dir / "model.weights.h5")
     return train_net, infer_net, record
 
@@ -41,7 +39,6 @@ def export_model(
     record: dict,
     calibration: dict,
     metrics: dict,
-    provenance: dict,
 ) -> dict:
     """Write ``model.onnx`` and ``manifest.json`` into ``model_dir``.
 
@@ -51,9 +48,8 @@ def export_model(
         encoding: train-fitted item and skill tables.
         skill_names: frame with ``skill_id``, ``node_code``, ``node_name``.
         record: run record of the exported model.
-        calibration: ``temperature`` and decision ``threshold`` fitted on validation.
+        calibration: ``temperature`` fitted on validation.
         metrics: evaluation metrics to ship with the model.
-        provenance: where the training data came from (hashes, split, cutoff).
     """
     model_dir.mkdir(parents=True, exist_ok=True)
     onnx_path = model_dir / "model.onnx"
@@ -92,7 +88,7 @@ def export_model(
         "model": {
             "file": onnx_path.name,
             "format": "onnx",
-            "sha256": file_sha256(onnx_path),
+            "sha256": hashlib.file_digest(onnx_path.open("rb"), "sha256").hexdigest(),
             "inputs": [
                 {
                     "name": i.name,
@@ -141,13 +137,7 @@ def export_model(
         "calibration": calibration,
         "horizons_days": list(config.HORIZONS_DAYS),
         "metrics": metrics,
-        "provenance": {
-            **provenance,
-            "run": record["name"],
-            "code_version": record["code_version"],
-            "data_sha256": record["data_sha256"],
-            "versions": record["versions"],
-        },
+        "provenance": {"run": record["name"], "data_sha256": record["data_sha256"]},
         "skills": skills,
         "items": items,
     }

@@ -1,9 +1,10 @@
-"""Gaya gambar bersama untuk semua notebook, supaya laporan tampak seragam."""
+"""Gaya gambar bersama untuk notebook, supaya semua gambar tampak seragam."""
 
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 from cycler import cycler
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
 from neuroretain import config
 
@@ -43,8 +44,47 @@ def use_style() -> None:
 
 
 def save(fig, name: str) -> Path:
-    """Save a figure under ``reports/figures`` and return its path."""
+    """Save a figure under ``docs/figures`` and return its path."""
     config.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     path = config.FIGURES_DIR / f"{name}.png"
     fig.savefig(path)
     return path
+
+
+def num(value: float, digits: int = 3) -> str:
+    """Format a number the Indonesian way: decimal comma, thousands dot."""
+    return f"{value:,.{digits}f}".translate(str.maketrans(",.", ".,"))
+
+
+def box(ax, x, y, text, width=2.2, height=0.8, color=COLORS[0], fill="white") -> None:
+    """Draw a labelled block centred at (x, y) for a diagram."""
+    ax.add_patch(
+        FancyBboxPatch(
+            (x - width / 2, y - height / 2),
+            width,
+            height,
+            boxstyle="round,pad=0.02,rounding_size=0.08",
+            facecolor=fill,
+            edgecolor=color,
+            linewidth=1.4,
+        )
+    )
+    ax.text(x, y, text, ha="center", va="center", fontsize=9, color=INK)
+
+
+def arrow(ax, start, end, text="", color=MUTED, bend=0.0, offset=(0.0, 0.14)) -> None:
+    """Draw an arrow from ``start`` to ``end`` with an optional label near its middle."""
+    ax.add_patch(
+        FancyArrowPatch(
+            start,
+            end,
+            connectionstyle=f"arc3,rad={bend}",
+            arrowstyle="-|>",
+            mutation_scale=13,
+            color=color,
+            linewidth=1.3,
+        )
+    )
+    if text:
+        x, y = (start[0] + end[0]) / 2 + offset[0], (start[1] + end[1]) / 2 + offset[1]
+        ax.text(x, y, text, ha="center", va="center", fontsize=8, color=INK)

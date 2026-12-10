@@ -3,7 +3,9 @@ data/
 models/
 
 # Materi kuliah memuat data pribadi
-docs/
+docs/*
+!docs/figures/
+!docs/api/
 
 # Rahasia
 .env

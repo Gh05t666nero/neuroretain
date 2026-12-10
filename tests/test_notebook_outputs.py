@@ -13,6 +13,7 @@ import pytest
 from neuroretain import config
 
 NOTEBOOKS = sorted((config.ROOT / "notebooks").glob("*.ipynb"))
+assert NOTEBOOKS, "tidak ada notebook untuk dipindai"
 
 
 def output_text(path) -> str:
