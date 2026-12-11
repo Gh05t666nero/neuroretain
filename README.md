@@ -31,12 +31,12 @@ Semua angka berasal dari `notebooks/neuroretain.ipynb`; metrik model akhir ikut 
 |---|---|
 | `notebooks/neuroretain.ipynb` | Seluruh pekerjaan: (1) audit, pembersihan, pembagian data, fitur; (2) pembanding dan model klasik; (3) jaringan berulang; (4) evaluasi uji, kalibrasi, pembacaan retensi; (5) ekspor ONNX dan contoh inferensi |
 | `src/neuroretain/` | Paket: `config`, `data`, `splits`, `features`, `models`, `train`, `evaluate`, `export`, `inference`, `plots`, `api` (API HTTP dan log kejadian), `rules` (aturan ajakan dan Fatigue Guard), `demo` (kelas sintetis), `practice` (bank soal latihan) |
-| `src/neuroretain/web/` | Demo web: `index.html`, `app.js`, `app.css`, dan `vendor/` (Material Web, tema warna, fon) |
+| `frontend/` | Sumber demo web: React 19, TypeScript, Tailwind CSS v4, Vite, React Router |
+| `src/neuroretain/web/` | Hasil build `frontend/` yang dilayani FastAPI; jangan disunting langsung |
 | `src/neuroretain/resources/ccss_to_fase_d.csv` | Tabel asumsi pemetaan CCSS ke elemen Fase D, dengan alasan per baris |
 | `docs/figures/` | Sembilan gambar keluaran notebook (hanya agregat) |
 | `docs/api/openapi.json` | Kontrak API; diuji sama dengan aplikasinya |
 | `tests/` | Pengujian fitur bebas bocor, pembagian data, model, kesetaraan ONNX, aturan orkestrasi, API, dan pemindai keluaran notebook |
-| `tools/web-vendor/` | Skrip pembuat ulang isi `web/vendor/`; hanya perlu saat versi Material diganti |
 | `data/`, `models/`, isi `docs/` selain dua folder di atas | **Tidak masuk git** (lihat aturan data) |
 
 ## Memakai model
@@ -74,8 +74,9 @@ Demo ada di `http://127.0.0.1:8000/` dan dokumentasi interaktif di `/docs`. Serv
 | Endpoint | Guna |
 |---|---|
 | `GET /v1/model` | Kartu model: metrik uji, keterbatasan |
-| `GET /v1/students` | Daftar siswa dan jumlah skill yang perlu diulang |
+| `GET /v1/students` | Daftar siswa: skill yang perlu diulang, jawaban benar, terakhir aktif, status ajakan |
 | `GET /v1/students/{student_id}` | Satu siswa: semua skill dengan perkiraan dan statusnya, 50 jawaban terbaru |
+| `GET /v1/class` | Ringkasan kelas: jawaban benar/salah per hari (28 hari) dan rata-rata perkiraan tiap siswa per elemen |
 | `GET /v1/review?below=` | Siapa perlu mengulang apa: pasangan siswa–skill berstatus perlu diulang |
 | `GET /v1/students/{student_id}/practice?skill_id=` | Satu soal latihan pilihan ganda tanpa kuncinya |
 | `POST /v1/students/{student_id}/practice` | Menilai jawaban di server dan mencatatnya beserta lama menjawab; kiriman ulang mengembalikan hasil pertama |
@@ -95,22 +96,50 @@ Di atas perkiraan itu berjalan aturan orkestrasi dari deck NeuroRetain (`src/neu
 | Eskalasi ke guru | Skill naik ke layar guru bila perlu diulang oleh sekurangnya 30% kelas; guru memutuskan diulang atau tidak, dan keputusannya dicatat |
 | Tombol henti | Guru bisa menghentikan semua ajakan; latihan pilihan sendiri tetap jalan |
 
-Demo dibuka dengan memilih peran satu kali, dan tiap layar menjawab satu pertanyaan:
+Demo berbentuk dasbor dengan bilah atas (laci di ponsel), tema terang dan gelap, dan alamat per halaman:
 
-| Peran | Layar |
+| Alamat | Layar |
 |---|---|
-| Guru | **Perlu diulang**: skill yang perlu diulang oleh sekurangnya 30% kelas, dari yang paling banyak; tiap skill bisa dibuka untuk melihat siswanya dan diputuskan (*Ulang di kelas* / *Tidak perlu*). Di bawahnya siswa yang ajakannya dijeda dan tombol henti ajakan. **Siswa**: daftar siswa yang bisa dicari, lalu satu siswa dengan skill yang perlu diulang, skill lain, dan jawaban terbarunya |
-| Siswa | Pilih nama samaran, lihat ajakan hari ini beserta *Mengapa sekarang?* (bisa *Mulai* atau *Nanti saja*), atau pilih skill sendiri; kerjakan soal, lalu lihat perubahan perkiraannya |
-| Dosen | **Tentang model** (tautan di kaki halaman): metrik uji dan keterbatasan |
+| `/guru` | **Ringkasan kelas**: penguasaan kelas (gauge), jawaban benar/salah per hari selama 4 minggu, peta penguasaan siswa × elemen Fase D, skill yang menunggu keputusan guru, enam siswa yang perlu perhatian, dan status ajakan hari ini dengan tombol henti |
+| `/guru/siswa` | Tabel siswa dengan pencarian, saringan, kolom yang bisa diurutkan, dan halaman |
+| `/guru/siswa/{id}` | Satu siswa: perkiraan per elemen, skill yang perlu diulang, ajakan hari ini, keterlibatan (Fatigue Guard), dan jawaban terbaru |
+| `/siswa`, `/siswa/{id}` | Pilih nama samaran, lalu ajakan hari ini beserta *Mengapa sekarang?* (*Mulai* atau *Nanti saja*), atau pilih skill sendiri |
+| `/siswa/{id}/latihan/{skill}` | Kerjakan soal, lihat pembahasan dan perubahan perkiraan |
+| `/model` | Kartu model: metrik uji (grafik atau tabel) dan keterbatasan |
 
-Rancangan antarmukanya mengikuti pedoman resmi Material Design 3, WCAG 2.2 dan WAI-ARIA APG, GOV.UK Design System, serta Nielsen Norman Group: satu kolom baca, satu hal utama per layar, rincian dibuka atas permintaan, status selalu berupa kata dan ikon (warna hanya penguat), dan persentase hanya tampil untuk guru sebagai keterangan.
+Gaya visualnya meniru bahasa rancangan template dasbor komersial Unranked (bilah atas berbentuk pil, kartu bersudut besar, angka besar bertipografi tipis, gradasi hijau–limau), tetapi kodenya ditulis sendiri; tidak ada kode atau aset template yang disalin. Font Mona Sans (SIL OFL 1.1) dan ikon Hugeicons versi bebas (MIT) dipasang lewat npm.
+
+Teks antarmuka memakai istilah yang sama di semua layar, mengikuti panduan penulisan Material (kalimat pendek, satu gagasan, tanpa jargon, istilah konsisten) dan KBBI:
+
+| Istilah | Arti di layar |
+|---|---|
+| materi | satu skill CCSS dari dataset; judulnya tetap berbahasa Inggris |
+| peluang benar | keluaran model: peluang menjawab benar pada percobaan pertama tanpa bantuan |
+| dikuasai / perlu diulang | peluang benar minimal 50% / di bawah 50%, dari sekurangnya 3 jawaban |
+| jawaban belum cukup | kurang dari 3 jawaban, jadi belum dinilai |
+| perlu diulang di kelas | materi yang perlu diulang oleh sekurangnya 30% kelas |
+| ajakan (latihan) | tawaran 3 soal harian; statusnya selalu tampil di bawah judul "Ajakan hari ini" |
+
+Guru disapa "Anda", siswa disapa "kamu"; keduanya tidak dicampur dalam satu layar.
+
+- Tanpa pustaka grafik dan komponen: gauge, kolom harian, peta panas, dan batang adalah SVG/CSS kecil di `frontend/src/components/charts.tsx`; grafik punya kembaran teks atau tabel untuk pembaca layar. Laci ponsel memakai `<dialog>` asli, bagian yang bisa dibuka memakai `<details>`.
+- Semua warna ada di satu tempat (`frontend/src/styles.css`), sekali untuk terang dan sekali untuk gelap; komponen hanya memakai nama peran (`canvas`, `card`, `ink`, `brand`, ...). Tema mengikuti perangkat sampai pengguna memilih sendiri; pilihannya diingat.
+- Aksesibilitas: tautan lewati-ke-isi, fokus pindah ke judul tiap halaman, tabel asli dengan `aria-sort`, status selalu berupa kata dan ikon (warna penguat), wilayah `aria-live` untuk kabar hasil, dan gerak dimatikan bila sistem meminta *reduce motion*.
+- Tiap halaman dimuat saat dibuka pertama kali (*code splitting*). Berkas build bernama-hash disimpan lama oleh peramban; `index.html` selalu diperiksa ulang. Alamat halaman yang tidak dikenal server mendapat `index.html` supaya router di peramban yang menanganinya.
 
 - Kelas, siswa, dan riwayat awal adalah **data sintetis** yang dibuat ulang tiap server dinyalakan (`src/neuroretain/demo.py`). Tanpa login.
 - Setiap kejadian demo (ajakan, penundaan, jawaban dengan waktu tampil dan waktu jawab, keputusan guru, tombol henti) dicatat sebagai satu baris di SQLite `data/demo.sqlite` (atau `NEURORETAIN_DB`) beserta sidik model, lalu diputar ulang saat server menyala. Log hanya memuat ID soal, tidak pernah teks soal. Hapus berkas itu untuk mengulang demo dari awal.
 - **Soal latihan memakai teks soal asli dataset.** Teks itu dibaca dari `data/raw/` saat server menyala dan hanya dikirim ke peramban di mesin yang sama (403 untuk yang lain); tidak masuk git, kontrak API, log, atau pengujian. Menayangkan layar latihan kepada orang di luar kelompok berarti teks soal keluar dari lingkup itu dan perlu keputusan kelompok. Untuk demo tanpa teks asli, arahkan `NEURORETAIN_PROBLEMS_CSV` ke berkas soal buatan sendiri dengan kolom yang sama. Tanpa berkas soal, layar lain tetap jalan.
 - API hanya untuk localhost dan tanpa autentikasi; semua tulisan ditolak (403) dari mesin lain.
-- Tanpa langkah build: templat Lit di atas token warna Material Design 3. Tombol, ikon, dan indikator proses memakai [Material Web](https://github.com/material-components/material-web) 2.5.0; daftar, opsi jawaban, dan bagian yang bisa dibuka memakai elemen HTML asli supaya terbaca benar oleh pembaca layar. `web/vendor/` adalah hasil bangun; membuat ulang: `cd tools/web-vendor && npm install --ignore-scripts && npm run build`.
-- Tampilan mengikuti tema terang atau gelap perangkat, dan server meminta peramban selalu memeriksa ulang berkasnya supaya demo yang diperbarui tidak tampil dengan berkas lama.
+- Hasil build ikut masuk git, jadi menjalankan demo cukup dengan `uv`. Node hanya perlu untuk mengubah tampilan:
+
+  ```
+  cd frontend
+  npm ci --ignore-scripts
+  npm run dev        # http://localhost:5173, permintaan /v1 diteruskan ke API di port 8000
+  npm run typecheck && npm run lint && npm test
+  npm run build      # menulis ulang src/neuroretain/web/
+  ```
 - Setelah mengubah endpoint, perbarui kontraknya: `uv run python -X utf8 -m neuroretain.api > docs/api/openapi.json`.
 
 ## Menjalankan ulang

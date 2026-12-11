@@ -1,0 +1,166 @@
+@import 'tailwindcss';
+
+/* Tema gelap mengikuti atribut data-theme di <html>, dipasang oleh skrip di index.html. */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Semua warna hidup di sini: sekali untuk terang, sekali untuk gelap. Komponen hanya memakai
+   nama peran (canvas, card, ink, ...), tidak pernah kode warna. Kontras teks utama dan teks
+   redup terhadap canvas dan card di atas 4,5:1 pada kedua tema. */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --canvas: #fbfcfa;
+  --card: #f1f4ef;
+  --raised: #ffffff;
+  --ink: #0f1f19;
+  --ink-muted: #55635b;
+  --line: #e0e6dd;
+  --track: #dde4d9;
+  --hatch: #b9c4b8;
+  --heat-mid: var(--accent); /* skala peta: trek -> limau -> hijau tua, makin gelap makin tinggi */
+  --heat-high: var(--brand);
+  --well: #0f3d2f;
+  --on-well: #ffffff;
+  --on-well-muted: #a9c3b6;
+  --brand: #0f5c45;
+  --accent: #c4ec3f;
+  --success: #0b7a4b;
+  --success-soft: #e2f2e8;
+  --danger: #b13a1f;
+  --danger-soft: #fbe7e2;
+  --warning: #9a5b00;
+  --warning-soft: #fcefd6;
+  --shadow-lift: 0 1px 2px #0f1f1914, 0 3px 8px -3px #0f1f1924;
+  --shadow-float: 0 16px 32px -14px #0f1f1947;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #0b110e;
+  --card: #131b17;
+  --raised: #1e2823;
+  --ink: #eef4f0;
+  --ink-muted: #9fada5;
+  --line: #26312b;
+  --track: #2a3530;
+  --hatch: #44514a;
+  --heat-mid: var(--brand); /* di tema gelap: makin terang makin tinggi */
+  --heat-high: var(--accent);
+  --well: #163a2d;
+  --on-well: #ffffff;
+  --on-well-muted: #b2c9bd;
+  --brand: #36be89;
+  --accent: #cdf255;
+  --success: #5cd39c;
+  --success-soft: #15291f;
+  --danger: #ff917c;
+  --danger-soft: #351a19;
+  --warning: #f2b552;
+  --warning-soft: #33281a;
+  --shadow-lift: 0 1px 2px #00000073, 0 3px 8px -3px #00000080;
+  --shadow-float: 0 16px 32px -14px #000000b3;
+}
+
+@theme inline {
+  --font-sans: 'Mona Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-canvas: var(--canvas);
+  --color-card: var(--card);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-line: var(--line);
+  --color-track: var(--track);
+  --color-well: var(--well);
+  --color-on-well: var(--on-well);
+  --color-on-well-muted: var(--on-well-muted);
+  --color-brand: var(--brand);
+  --color-accent: var(--accent);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --radius-card: 1.5rem;
+  --radius-inner: 1.125rem;
+  --shadow-lift: var(--shadow-lift);
+  --shadow-float: var(--shadow-float);
+  --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-rise: rise 480ms var(--ease-glide) both;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@layer base {
+  html {
+    background: var(--canvas);
+    color: var(--ink);
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply min-h-dvh font-sans text-sm antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 60%, transparent);
+  }
+  /* Pergantian tema memudar halus; tanpa gerak bila pengguna memintanya. */
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 240ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::view-transition-group(*) {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Angka lurus tanpa tnum: angka tabular Mona Sans memakai nol bergaris miring. */
+@utility tabular {
+  font-variant-numeric: lining-nums;
+}
+
+/* Gradasi merek: dipakai batang, cincin, dan kartu bersemu. */
+@utility bg-brand-gradient {
+  background-image: linear-gradient(90deg, var(--accent), var(--brand));
+}
+
+/* Isi soal datang sebagai HTML yang sudah dibersihkan server; beri jarak yang wajar. */
+@utility prose-question {
+  & p + p,
+  & ul,
+  & ol {
+    margin-top: 0.75rem;
+  }
+  & ul {
+    list-style: disc;
+    padding-left: 1.25rem;
+  }
+  & ol {
+    list-style: decimal;
+    padding-left: 1.25rem;
+  }
+}

@@ -14,7 +14,8 @@ from neuroretain.inference import Predictor
 from neuroretain.practice import load_practice
 
 SPLITS = {"val": {"auc": 0.7}, "test": {"auc": 0.8, "n": 10.0}, "test_future": {"auc": 0.6}}
-SUMMARY = {"student_id", "display_name", "n_review_skills", "guard"}
+SUMMARY = {"student_id", "display_name", "n_review_skills", "guard", "n_correct", "n_interactions"}
+SUMMARY |= {"last_interaction_at", "invitation_status"}
 COLUMNS = ["problem_id", "Problem Part", "Problem Type", "Problem Body"]
 COLUMNS += ["Multiple Choice Options", "Multiple Choice Answers"]
 
@@ -136,6 +137,26 @@ def test_roster_and_student_detail(client, model_dir):
     assert any(detail["n_interactions"] > 50 for detail in details)
     missing = client.get("/v1/students/stu_999")
     assert missing.status_code == 404 and "stu_999" in missing.json()["detail"]
+
+
+def test_class_summary_counts_activity_and_averages_mastery(client):
+    summary = client.get("/v1/class").json()
+    days = summary["days"]
+    assert len(days) == 28 and days == sorted(days, key=lambda d: d["date"])
+    roster = client.get("/v1/students").json()["items"]
+    assert sum(d["correct"] + d["wrong"] for d in days) <= sum(s["n_interactions"] for s in roster)
+    assert sum(d["correct"] for d in days) > 0
+    assert [s["student_id"] for s in summary["students"]] == [s["student_id"] for s in roster]
+    detail = student(client, "stu_002")
+    row = next(s for s in summary["students"] if s["student_id"] == "stu_002")
+    assert list(row["elemen"]) == summary["elemen"]
+    practiced = [k for k in detail["skills"] if k["basis"] == "practiced"]
+    assert row["n_review"] == sum(k["level"] == "review" for k in practiced)
+    for name, value in row["elemen"].items():
+        mine = [k["mastery"] for k in practiced if k["elemen"] == name]
+        assert (value is None) == (not mine)
+        if mine:
+            assert abs(value - sum(mine) / len(mine)) < 1e-9
 
 
 def test_level_needs_enough_answers():
@@ -327,18 +348,30 @@ def roster_of(client):
 def test_demo_web_is_served_and_needs_no_internet(client):
     page = client.get("/")
     assert page.status_code == 200 and 'lang="id"' in page.text
-    assets = [
-        a for a in re.findall(r'(?:src|href)="([^"]+)"', page.text) if not a.startswith("data:")
-    ]
-    assert {"vendor/material.js", "vendor/theme.css", "app.js", "app.css"} <= set(assets)
+    assert page.headers["cache-control"] == "no-cache"
+    assets = re.findall(r'(?:src|href)="([^"]+)"', page.text)
+    assert any(a.endswith(".js") for a in assets) and any(a.endswith(".css") for a in assets)
     for asset in assets:
-        assert "//" not in asset and client.get(f"/{asset}").status_code == 200, asset
-    for own in ("app.js", "app.css", "vendor/theme.css"):  # material.js memuat URL lisensi
-        assert "://" not in client.get(f"/{own}").text, own
-    fonts = re.findall(r"url\(([^)]+)\)", client.get("/vendor/theme.css").text)
-    assert fonts and all(client.get(f"/vendor/{font}").status_code == 200 for font in fonts)
+        assert "//" not in asset, asset  # tidak ada berkas dari internet
+        answer = client.get(asset)
+        assert answer.status_code == 200, asset
+        if asset.startswith("/assets/"):
+            assert "immutable" in answer.headers["cache-control"]
+    css = next(a for a in assets if a.endswith(".css"))
+    fonts = re.findall(r"url\(([^)]+\.woff2)\)", client.get(css).text)
+    assert fonts and all(client.get(font).status_code == 200 for font in fonts)
     assert client.get("/v1/model").status_code == 200  # berkas statis tidak menutupi API
     assert client.get("/docs").status_code == 200
+
+
+def test_client_routes_get_the_app_shell_but_real_misses_stay_404(client):
+    shell = client.get("/").text
+    for route in ("/guru", "/guru/siswa/stu_001", "/siswa/stu_002/latihan/5", "/model"):
+        answer = client.get(route)
+        assert answer.status_code == 200 and answer.text == shell, route
+    assert client.get("/v1/tidak-ada").status_code == 404
+    assert client.get("/assets/tidak-ada.js").status_code == 404
+    assert client.get("/gambar.png").status_code == 404
 
 
 def test_missing_model_fails_at_startup_naming_the_path(tmp_path):

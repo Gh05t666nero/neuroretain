@@ -15,7 +15,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -23,6 +23,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from neuroretain import config, rules
 from neuroretain.demo import build_class
@@ -32,6 +33,8 @@ from neuroretain.practice import load_practice
 mimetypes.add_type("font/woff2", ".woff2")  # tidak dikenal di Windows; perlu untuk preload fon
 LOCAL_HOSTS = ("127.0.0.1", "::1", "testclient")  # "testclient" = klien uji Starlette
 HISTORY_SHOWN = 50
+ACTIVITY_DAYS = 28
+ELEMEN_ORDER = ("Bilangan", "Aljabar", "Pengukuran", "Geometri", "Analisis Data dan Peluang")
 ATTRIBUTION = (
     "Soal: kurikulum Illustrative Mathematics lewat ASSISTments (FoundationalASSIST, "
     "arXiv:2602.00070), lisensi CC BY-NC 4.0."
@@ -61,12 +64,12 @@ jawabannya **sintetis** dan dibuat ulang tiap server dinyalakan.
 - Galat berbentuk `{{"detail": ...}}`: kalimat, atau daftar letak kesalahan pada galat validasi.
 """
 LIMITATIONS = [
-    "Bukti konsep: model dilatih pada data siswa Amerika Serikat dan belum diuji pada siswa "
-    "Indonesia; pemetaan ke elemen Fase D adalah asumsi.",
-    "Perkiraan per skill banyak diwarnai performa umum terakhir siswa, jadi baca bersama jumlah "
-    "latihan dan jumlah benar.",
-    "Perkiraan berlaku untuk saat ini; model tidak mengukur kapan seorang siswa akan lupa.",
-    "Perkiraan lemah untuk riwayat yang sangat pendek dan untuk soal baru.",
+    "Model dilatih dengan data siswa Amerika Serikat dan belum diuji pada siswa Indonesia.",
+    "Pengelompokan materi ke elemen Fase D disusun tim dan belum diverifikasi.",
+    "Peluang benar tiap materi banyak dipengaruhi hasil siswa akhir-akhir ini di semua materi. "
+    "Baca bersama jumlah jawaban benarnya.",
+    "Peluang benar berlaku untuk saat ini. Model tidak memperkirakan kapan siswa akan lupa.",
+    "Peluang benar kurang akurat untuk siswa yang baru sedikit menjawab dan untuk soal baru.",
 ]
 
 
@@ -109,6 +112,16 @@ class StudentSummary(BaseModel):
     display_name: str
     n_review_skills: int
     guard: Literal["go", "hold"] = Field(description="Fatigue Guard: `hold` = ajakan ditahan.")
+    n_correct: int
+    n_interactions: int
+    last_interaction_at: datetime
+    invitation_status: Literal["offered", "done", "postponed", "budget", "hold", "off", "none"] = (
+        Field(
+            description="Keadaan ajakan: tiga status pertama punya `invitation` di rincian siswa; "
+            "`budget` = kuota habis, `hold` = ditahan Fatigue Guard, `off` = dihentikan guru, "
+            "`none` = tidak ada skill untuk diajak."
+        )
+    )
 
 
 class Students(BaseModel):
@@ -145,21 +158,11 @@ class Invitation(BaseModel):
 class StudentDetail(StudentSummary):
     """Semua yang ditampilkan tentang satu siswa."""
 
-    n_correct: int
-    n_interactions: int
-    last_interaction_at: datetime
     review_below: float = Field(description="Ambang status `review`; asumsi, bukan validasi.")
     min_practice: int = Field(description="Jawaban minimum sebelum perkiraan dipakai untuk saran.")
     skills: list[Skill]
     history: list[Answer] = Field(description=f"{HISTORY_SHOWN} jawaban terbaru, terbaru dulu.")
     invitation: Invitation | None
-    invitation_status: Literal["offered", "done", "postponed", "budget", "hold", "off", "none"] = (
-        Field(
-            description="Keadaan ajakan: tiga status pertama punya `invitation`; `budget` = kuota "
-            "habis, `hold` = ditahan Fatigue Guard, `off` = dihentikan guru, `none` = tidak ada "
-            "skill untuk diajak."
-        )
-    )
     engagement: float = Field(description="E: rerata bergerak jawaban serius sejak mulai lagi.")
     expired_share: float = Field(description="A: porsi ajakan terbaru yang kedaluwarsa.")
 
@@ -207,6 +210,32 @@ class ReviewItem(BaseModel):
     student_id: str
     display_name: str
     skill: Skill
+
+
+class DayActivity(BaseModel):
+    """Jawaban seluruh kelas pada satu hari (waktu lokal server)."""
+
+    date: date
+    correct: int
+    wrong: int
+
+
+class StudentMastery(BaseModel):
+    """Rata-rata perkiraan seorang siswa per elemen, atas skill yang pernah dilatih."""
+
+    student_id: str
+    display_name: str
+    n_review: int
+    n_ok: int
+    elemen: dict[str, float | None] = Field(description="Kosong bila elemen itu belum dilatih.")
+
+
+class ClassSummary(BaseModel):
+    """Ringkasan kelas untuk dasbor guru."""
+
+    elemen: list[str] = Field(description="Urutan elemen Fase D.")
+    days: list[DayActivity] = Field(description=f"{ACTIVITY_DAYS} hari terakhir, terlama dulu.")
+    students: list[StudentMastery]
 
 
 class Review(BaseModel):
@@ -486,6 +515,27 @@ class Service:
         }
 
 
+class SinglePage(StaticFiles):
+    """Static files for the demo; unknown page paths get index.html so the router can take over.
+
+    Paths under the API, under ``assets/``, or naming a file stay a real 404.
+    """
+
+    async def get_response(self, path: str, scope):
+        """Serve ``path``, or the app shell for a client-side route."""
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as error:
+            parts = Path(path).parts  # Starlette memberi path berpemisah OS (\ di Windows)
+            if (
+                error.status_code != 404
+                or parts[:1] in (("v1",), ("assets",))
+                or (parts and "." in parts[-1])
+            ):
+                raise
+            return await super().get_response("index.html", scope)
+
+
 def create_app(
     model_dir: str | Path | None = None,
     problems_csv: str | Path | None = None,
@@ -546,6 +596,39 @@ def create_app(
     @app.get("/v1/students/{student_id}", summary="Satu siswa: semua skill dan riwayat terbaru")
     def student(svc: Loaded, student_id: str) -> StudentDetail:
         return svc.student(student_id)
+
+    @app.get("/v1/class", summary="Ringkasan kelas: aktivitas harian dan peta penguasaan")
+    def class_summary(svc: Loaded) -> ClassSummary:
+        today = datetime.fromtimestamp(svc.clock()).date()
+        first = today - timedelta(days=ACTIVITY_DAYS - 1)
+        counts = {first + timedelta(days=i): [0, 0] for i in range(ACTIVITY_DAYS)}
+        students, seen = [], set()
+        for student_id, events in svc.students.items():
+            for event in events:
+                day = datetime.fromtimestamp(event["end_time"]).date()
+                if day in counts:
+                    counts[day][0 if event["correct"] else 1] += 1
+            sums: dict[str, list[float]] = defaultdict(list)
+            levels = Counter()
+            for skill in svc.skills(student_id):
+                if skill["basis"] == "practiced":
+                    sums[skill["elemen"]].append(skill["mastery"])
+                    levels[skill["level"]] += 1
+            seen |= set(sums)
+            students.append(
+                {
+                    "student_id": student_id,
+                    "display_name": display_name(student_id),
+                    "n_review": levels["review"],
+                    "n_ok": levels["ok"],
+                    "elemen": {name: sum(v) / len(v) for name, v in sums.items()},
+                }
+            )
+        order = [e for e in ELEMEN_ORDER if e in seen] + sorted(seen - set(ELEMEN_ORDER))
+        for student in students:
+            student["elemen"] = {name: student["elemen"].get(name) for name in order}
+        days = [{"date": day, "correct": c, "wrong": w} for day, (c, w) in counts.items()]
+        return {"elemen": order, "days": days, "students": students}
 
     @app.get("/v1/review", summary="Siapa perlu mengulang apa")
     def review(
@@ -643,13 +726,16 @@ def create_app(
 
     @app.middleware("http")
     async def revalidate(request: Request, call_next):
-        # Peramban selalu memeriksa ulang: demo yang diperbarui tidak tampil dengan berkas lama.
+        # Berkas build bernama-hash boleh disimpan lama; sisanya (index.html, API) selalu diperiksa
+        # ulang, supaya demo yang diperbarui tidak tampil dengan berkas lama.
         response = await call_next(request)
-        response.headers.setdefault("Cache-Control", "no-cache")
+        immutable = request.url.path.startswith("/assets/") and response.status_code == 200
+        cache = "public, max-age=31536000, immutable" if immutable else "no-cache"
+        response.headers.setdefault("Cache-Control", cache)
         return response
 
-    # Demo web: berkas statis; dipasang terakhir supaya tidak menutupi rute API.
-    app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True), name="web")
+    # Demo web: hasil build frontend/; dipasang terakhir supaya tidak menutupi rute API.
+    app.mount("/", SinglePage(directory=Path(__file__).parent / "web", html=True), name="web")
     return app
 
 

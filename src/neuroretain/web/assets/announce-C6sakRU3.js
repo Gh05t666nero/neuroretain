@@ -1,0 +1,1 @@
+function e(e){let t=document.getElementById(`status`);t&&(t.textContent=``,requestAnimationFrame(()=>{t.textContent=e}))}export{e as t};

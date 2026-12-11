@@ -81,6 +81,24 @@
     }
    }
   },
+  "/v1/class": {
+   "get": {
+    "summary": "Ringkasan kelas: aktivitas harian dan peta penguasaan",
+    "operationId": "class_summary_v1_class_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClassSummary"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/review": {
    "get": {
     "summary": "Siapa perlu mengulang apa",
@@ -383,6 +401,66 @@
     ],
     "title": "Answer",
     "description": "Satu jawaban di riwayat."
+   },
+   "ClassSummary": {
+    "properties": {
+     "elemen": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Elemen",
+      "description": "Urutan elemen Fase D."
+     },
+     "days": {
+      "items": {
+       "$ref": "#/components/schemas/DayActivity"
+      },
+      "type": "array",
+      "title": "Days",
+      "description": "28 hari terakhir, terlama dulu."
+     },
+     "students": {
+      "items": {
+       "$ref": "#/components/schemas/StudentMastery"
+      },
+      "type": "array",
+      "title": "Students"
+     }
+    },
+    "type": "object",
+    "required": [
+     "elemen",
+     "days",
+     "students"
+    ],
+    "title": "ClassSummary",
+    "description": "Ringkasan kelas untuk dasbor guru."
+   },
+   "DayActivity": {
+    "properties": {
+     "date": {
+      "type": "string",
+      "format": "date",
+      "title": "Date"
+     },
+     "correct": {
+      "type": "integer",
+      "title": "Correct"
+     },
+     "wrong": {
+      "type": "integer",
+      "title": "Wrong"
+     }
+    },
+    "type": "object",
+    "required": [
+     "date",
+     "correct",
+     "wrong"
+    ],
+    "title": "DayActivity",
+    "description": "Jawaban seluruh kelas pada satu hari (waktu lokal server)."
    },
    "Decision": {
     "properties": {
@@ -942,6 +1020,20 @@
       "format": "date-time",
       "title": "Last Interaction At"
      },
+     "invitation_status": {
+      "type": "string",
+      "enum": [
+       "offered",
+       "done",
+       "postponed",
+       "budget",
+       "hold",
+       "off",
+       "none"
+      ],
+      "title": "Invitation Status",
+      "description": "Keadaan ajakan: tiga status pertama punya `invitation` di rincian siswa; `budget` = kuota habis, `hold` = ditahan Fatigue Guard, `off` = dihentikan guru, `none` = tidak ada skill untuk diajak."
+     },
      "review_below": {
       "type": "number",
       "title": "Review Below",
@@ -977,20 +1069,6 @@
        }
       ]
      },
-     "invitation_status": {
-      "type": "string",
-      "enum": [
-       "offered",
-       "done",
-       "postponed",
-       "budget",
-       "hold",
-       "off",
-       "none"
-      ],
-      "title": "Invitation Status",
-      "description": "Keadaan ajakan: tiga status pertama punya `invitation`; `budget` = kuota habis, `hold` = ditahan Fatigue Guard, `off` = dihentikan guru, `none` = tidak ada skill untuk diajak."
-     },
      "engagement": {
       "type": "number",
       "title": "Engagement",
@@ -1011,17 +1089,62 @@
      "n_correct",
      "n_interactions",
      "last_interaction_at",
+     "invitation_status",
      "review_below",
      "min_practice",
      "skills",
      "history",
      "invitation",
-     "invitation_status",
      "engagement",
      "expired_share"
     ],
     "title": "StudentDetail",
     "description": "Semua yang ditampilkan tentang satu siswa."
+   },
+   "StudentMastery": {
+    "properties": {
+     "student_id": {
+      "type": "string",
+      "title": "Student Id"
+     },
+     "display_name": {
+      "type": "string",
+      "title": "Display Name"
+     },
+     "n_review": {
+      "type": "integer",
+      "title": "N Review"
+     },
+     "n_ok": {
+      "type": "integer",
+      "title": "N Ok"
+     },
+     "elemen": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "type": "object",
+      "title": "Elemen",
+      "description": "Kosong bila elemen itu belum dilatih."
+     }
+    },
+    "type": "object",
+    "required": [
+     "student_id",
+     "display_name",
+     "n_review",
+     "n_ok",
+     "elemen"
+    ],
+    "title": "StudentMastery",
+    "description": "Rata-rata perkiraan seorang siswa per elemen, atas skill yang pernah dilatih."
    },
    "StudentSummary": {
     "properties": {
@@ -1045,6 +1168,33 @@
       ],
       "title": "Guard",
       "description": "Fatigue Guard: `hold` = ajakan ditahan."
+     },
+     "n_correct": {
+      "type": "integer",
+      "title": "N Correct"
+     },
+     "n_interactions": {
+      "type": "integer",
+      "title": "N Interactions"
+     },
+     "last_interaction_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Last Interaction At"
+     },
+     "invitation_status": {
+      "type": "string",
+      "enum": [
+       "offered",
+       "done",
+       "postponed",
+       "budget",
+       "hold",
+       "off",
+       "none"
+      ],
+      "title": "Invitation Status",
+      "description": "Keadaan ajakan: tiga status pertama punya `invitation` di rincian siswa; `budget` = kuota habis, `hold` = ditahan Fatigue Guard, `off` = dihentikan guru, `none` = tidak ada skill untuk diajak."
      }
     },
     "type": "object",
@@ -1052,7 +1202,11 @@
      "student_id",
      "display_name",
      "n_review_skills",
-     "guard"
+     "guard",
+     "n_correct",
+     "n_interactions",
+     "last_interaction_at",
+     "invitation_status"
     ],
     "title": "StudentSummary",
     "description": "Ringkasan satu siswa demo."
