@@ -27,3 +27,4 @@ dist/
 .ipynb_checkpoints/
 .playwright-mcp/
 node_modules/
+.claude/
