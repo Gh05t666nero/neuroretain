@@ -2,6 +2,7 @@ import csv
 import json
 import re
 import shutil
+import time
 from datetime import datetime
 
 import pytest
@@ -13,7 +14,7 @@ from neuroretain.inference import Predictor
 from neuroretain.practice import load_practice
 
 SPLITS = {"val": {"auc": 0.7}, "test": {"auc": 0.8, "n": 10.0}, "test_future": {"auc": 0.6}}
-SUMMARY = {"student_id", "display_name", "n_review_skills"}
+SUMMARY = {"student_id", "display_name", "n_review_skills", "guard"}
 COLUMNS = ["problem_id", "Problem Part", "Problem Type", "Problem Body"]
 COLUMNS += ["Multiple Choice Options", "Multiple Choice Answers"]
 
@@ -60,10 +61,29 @@ def bank(model_dir, tmp_path_factory):
     return {"path": path, "a": a["problem_id"], "f": f["problem_id"], "known": skills_of}
 
 
+class Clock:
+    """Fake clock that moves ``step`` seconds on every reading, so answers take a set time."""
+
+    def __init__(self, step):
+        self.now, self.step = time.time(), step
+
+    def __call__(self):
+        self.now += self.step
+        return self.now
+
+
+def open_app(model_dir, bank, db, step=10.0):
+    test_client = TestClient(create_app(model_dir, bank["path"], db))
+    test_client.__enter__()
+    test_client.app.state.service.clock = Clock(step)
+    return test_client
+
+
 @pytest.fixture(scope="module")
-def client(model_dir, bank):
-    with TestClient(create_app(model_dir, bank["path"])) as test_client:
-        yield test_client
+def client(model_dir, bank, tmp_path_factory):
+    test_client = open_app(model_dir, bank, tmp_path_factory.mktemp("db") / "demo.sqlite")
+    yield test_client
+    test_client.__exit__(None, None, None)
 
 
 def student(client, student_id="stu_002"):
@@ -128,7 +148,9 @@ def test_level_needs_enough_answers():
 
 def test_review_rule_and_order(client):
     answer = client.get("/v1/review", params={"below": 0.99}).json()
-    assert answer["rule"] == {"below": 0.99, "min_practice": config.MIN_PRACTICE}
+    rule = {"min_practice": config.MIN_PRACTICE, "escalate_share": config.ESCALATE_SHARE}
+    assert answer["rule"] == rule | {"below": 0.99}
+    assert answer["invitations"] is True and isinstance(answer["decisions"], list)
     skills = [item["skill"] for item in answer["items"]]
     estimates = [skill["mastery"] for skill in skills]
     assert estimates and estimates == sorted(estimates) and estimates[-1] < 0.99
@@ -181,7 +203,13 @@ def test_practice_serves_grades_and_records_once(client, bank):
     assert state() == (n, before)
 
     wrong = send(bank["a"], 0)
-    assert wrong.json() == {"correct": False, "selected_option": 0, "correct_option": 1}
+    assert wrong.json() | {"seconds": 0} == {
+        "correct": False,
+        "selected_option": 0,
+        "correct_option": 1,
+        "seconds": 0,
+        "rapid": False,
+    }
     assert send(bank["a"], 1).json() == wrong.json()  # kiriman ulang: hasil pertama
     recorded, after = state()
     assert recorded == n + 1 and after["n_practice"] == before["n_practice"] + 1
@@ -198,17 +226,102 @@ def test_practice_serves_grades_and_records_once(client, bank):
     assert client.get(url.replace("stu_002", "stu_999"), params={"skill_id": 1}).status_code == 404
 
 
-def test_practice_is_refused_off_this_machine_and_optional(model_dir, bank, tmp_path):
+def test_practice_and_writes_are_refused_off_this_machine(model_dir, bank, tmp_path):
     url, skill = "/v1/students/stu_001/practice", {"skill_id": bank["known"][bank["a"]][0]}
-    remote_client = TestClient(create_app(model_dir, bank["path"]), client=("10.0.0.5", 50000))
-    with remote_client as remote:
+    app = create_app(model_dir, bank["path"], tmp_path / "remote.sqlite")
+    with TestClient(app, client=("10.0.0.5", 50000)) as remote:
         assert remote.get(url, params=skill).status_code == 403
         answer = {"problem_id": bank["a"], "selected_option": 0}
         assert remote.post(url, json=answer).status_code == 403
+        decision = {"skill_id": skill["skill_id"], "decision": "review"}
+        assert remote.post("/v1/decisions", json=decision).status_code == 403
+        assert remote.put("/v1/settings", json={"invitations": False}).status_code == 403
+        action = {"action": "resume"}
+        assert remote.post("/v1/students/stu_001/invitation", json=action).status_code == 403
         assert remote.get("/v1/students").status_code == 200  # layar lain tetap jalan
-    with TestClient(create_app(model_dir, tmp_path / "tidak-ada.csv")) as no_bank:
+    no_bank_app = create_app(model_dir, tmp_path / "tidak-ada.csv", tmp_path / "nobank.sqlite")
+    with TestClient(no_bank_app) as no_bank:
         assert no_bank.get(url, params=skill).status_code == 404
-        assert not any(s["practice_items"] for s in student(no_bank, "stu_001")["skills"])
+        detail = student(no_bank, "stu_001")
+        assert not any(s["practice_items"] for s in detail["skills"])
+        assert detail["invitation"] is None and detail["invitation_status"] == "none"
+
+
+def answer_once(client, student_id, skill_id):
+    url = f"/v1/students/{student_id}/practice"
+    served = client.get(url, params={"skill_id": skill_id}).json()
+    body = {"problem_id": served["problem_id"], "selected_option": 0}
+    return client.post(url, json=body).json()
+
+
+def test_rapid_answers_are_logged_not_counted_and_hold_offers(model_dir, bank, tmp_path):
+    test_client = open_app(model_dir, bank, tmp_path / "demo.sqlite", step=0.5)
+    skill_id = bank["known"][bank["a"]][0]
+    before = student(test_client, "stu_004")
+    assert before["guard"] == "go" and before["engagement"] == 1.0
+    for _ in range(3):
+        result = answer_once(test_client, "stu_004", skill_id)
+        assert result["rapid"] is True and result["seconds"] < config.RAPID_SECONDS
+    after = student(test_client, "stu_004")
+    assert after["n_interactions"] == before["n_interactions"]  # tebakan tidak masuk riwayat
+    assert after["skills"] == before["skills"]
+    assert after["guard"] == "hold" and after["invitation_status"] == "hold"
+    assert after["engagement"] < config.HOLD_BELOW_E and after["invitation"] is None
+    roster = {s["student_id"]: s["guard"] for s in test_client.get("/v1/students").json()["items"]}
+    assert roster["stu_004"] == "hold"
+    url = "/v1/students/stu_004/invitation"
+    resumed = test_client.post(url, json={"action": "resume"}).json()
+    assert resumed["guard"] == "go" and resumed["engagement"] == 1.0
+    test_client.__exit__(None, None, None)
+
+
+def test_offer_postpone_kill_switch_and_restart(model_dir, bank, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "PROBE_SHARE", 1.0)  # tiap ajakan menjadi cek acak: pasti ada
+    db = tmp_path / "demo.sqlite"
+    test_client = open_app(model_dir, bank, db)
+    details = [student(test_client, s["student_id"]) for s in roster_of(test_client)]
+    offered = [d for d in details if d["invitation_status"] == "offered"]
+    assert offered, "kelas uji harus punya sekurangnya satu ajakan"
+    first = offered[0]
+    invitation = first["invitation"]
+    assert invitation["needed"] == config.QUIZ_ITEMS and invitation["answered"] == 0
+    assert invitation["reason"] == "probe"
+    skill = next(k for k in first["skills"] if k["skill_id"] == invitation["skill_id"])
+    assert skill["level"] == "ok" and skill["practice_items"] > 0
+    assert student(test_client, first["student_id"])["invitation"] == invitation  # stabil
+
+    url = f"/v1/students/{first['student_id']}/invitation"
+    postponed = test_client.post(url, json={"action": "postpone"}).json()
+    assert postponed["invitation_status"] == "postponed"
+    assert postponed["invitation"]["offer_id"] == invitation["offer_id"]
+    assert test_client.post(url, json={"action": "postpone"}).status_code == 409
+    assert student(test_client, first["student_id"])["invitation_status"] == "postponed"
+
+    assert (
+        test_client.put("/v1/settings", json={"invitations": False}).json()["invitations"] is False
+    )
+    assert all(
+        student(test_client, s["student_id"])["invitation_status"] == "off"
+        for s in roster_of(test_client)
+    )
+    decision = {"skill_id": invitation["skill_id"], "decision": "skip", "reason": "sudah dibahas"}
+    saved = test_client.post("/v1/decisions", json=decision).json()
+    assert saved | {"decided_at": None} == decision | {"decided_at": None}
+    missing = test_client.post("/v1/decisions", json=decision | {"skill_id": 7})
+    assert missing.status_code == 404
+    review = test_client.get("/v1/review").json()
+    assert review["invitations"] is False and review["decisions"] == [saved]
+    test_client.__exit__(None, None, None)
+
+    with TestClient(create_app(model_dir, bank["path"], db)) as restarted:  # log diputar ulang
+        review = restarted.get("/v1/review").json()
+        assert review["invitations"] is False and review["decisions"] == [saved]
+        again = student(restarted, first["student_id"])
+        assert again["invitation_status"] == "off"
+
+
+def roster_of(client):
+    return client.get("/v1/students").json()["items"]
 
 
 def test_demo_web_is_served_and_needs_no_internet(client):
@@ -231,7 +344,7 @@ def test_demo_web_is_served_and_needs_no_internet(client):
 def test_missing_model_fails_at_startup_naming_the_path(tmp_path):
     with (
         pytest.raises(RuntimeError, match="tidak-ada"),
-        TestClient(create_app(tmp_path / "tidak-ada")),
+        TestClient(create_app(tmp_path / "tidak-ada", db_path=tmp_path / "x.sqlite")),
     ):
         pass
 

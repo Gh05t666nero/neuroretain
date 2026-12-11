@@ -3,8 +3,8 @@
 (() => {
   'use strict';
   const { html, nothing, render, unsafeHTML, unsafeSVG, icons } = window.M3;
-  const SHARED = 3; // skill masuk daftar kelas bila perlu diulang oleh sekurangnya sekian siswa
-  const FIRST = 5; // jumlah baris sebelum "Tampilkan semua"
+  const FIRST = 5;
+  const RAPID = 'Jawabanmu sangat cepat, jadi dicatat tetapi tidak dihitung ke perkiraan. Baca soalnya dulu, ya.'; // jumlah baris sebelum "Tampilkan semua"
   const LEVEL = { review: ['replay', 'Perlu diulang'], ok: ['check', 'Cukup'], insufficient: ['hourglass_empty', 'Data belum cukup'] };
   const ERRORS = { 0: 'Server tidak bisa dihubungi', 403: 'Hanya bisa dibuka di komputer ini', 404: 'Halaman ini tidak ada', 409: 'Soal sudah berganti' };
 
@@ -45,6 +45,10 @@
     return e;
   }
   const refresh = (prefix) => cache.forEach((e, path) => { if (path.startsWith(prefix)) e.stale = true; });
+  /* Tulisan: kirim JSON, tandai semua data basi, lalu gambar ulang. Gagal diumumkan. */
+  const write = (path, method, body) => api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then((result) => { refresh('/v1/'); return result; }, (error) => { announce(error.title + '. Coba lagi.'); throw error; })
+    .finally(draw);
 
   /* ── Keadaan layar ──────────────────────────────────── */
   const ui = { key: null, started: false, query: '', all: false, open: new Set(), practice: null, done: null, focus: null };
@@ -106,26 +110,47 @@
       groups.set(item.skill.skill_id, group);
     }
     const all = [...groups.values()].sort((a, b) => b.students.length - a.students.length || a.skill.title.localeCompare(b.skill.title));
-    const shared = all.filter((g) => g.students.length >= SHARED), total = roster.data.items.length, rule = review.data.rule;
+    const total = roster.data.items.length, rule = review.data.rule;
+    const need = Math.max(1, Math.ceil(rule.escalate_share * total - 1e-9)); // siswa minimum agar skill naik ke guru
+    const shared = all.filter((g) => g.students.length >= need);
     const shown = ui.all ? shared : shared.slice(0, FIRST);
+    const decided = new Map(review.data.decisions.map((d) => [d.skill_id, d]));
+    const held = roster.data.items.filter((s) => s.guard === 'hold');
     const toggle = (id) => (e) => { if (e.target.open) ui.open.add(id); else ui.open.delete(id); };
+    const decide = (skill, decision) => () => write('/v1/decisions', 'POST', { skill_id: skill.skill_id, decision })
+      .then(() => announce(decision === 'review' ? 'Dicatat: diulang di kelas.' : 'Dicatat: tidak perlu diulang.'), () => {});
+    const verdict = (d) => html`<p class="caption">Keputusan Anda: ${d.decision === 'review' ? 'diulang di kelas' : 'tidak perlu diulang'}, ${ago(d.decided_at)}.</p>`;
     const group = (g) => html`<li><details class="group" ?open=${ui.open.has(g.skill.skill_id)} @toggle=${toggle(g.skill.skill_id)}>
-      <summary class="row"><span class="row__main"><span class="row__title" lang="en">${g.skill.title}</span><span class="row__sub">${g.skill.elemen} (${g.skill.node_code})</span></span>
+      <summary class="row"><span class="row__main"><span class="row__title" lang="en">${g.skill.title}</span><span class="row__sub">${g.skill.elemen} (${g.skill.node_code})${decided.has(g.skill.skill_id) ? (decided.get(g.skill.skill_id).decision === 'review' ? ', akan diulang' : ', tidak diulang') : ''}</span></span>
         <span class="count"><span class="meter" style="--v:${g.students.length / total}" aria-hidden="true"><i></i></span>${g.students.length} dari ${total} siswa</span>${icon('chevron_right')}</summary>
       <ul class="list">${g.students.map((s) => html`<li><a class="row" href="#/guru/siswa/${s.student_id}">
         <span class="row__main"><span class="row__title">${s.display_name}</span><span class="row__sub">${score(s.skill)}, terakhir ${ago(s.skill.last_practiced_at)}</span></span><span class="row__end">perkiraan ${pct(s.skill.mastery)}</span>${icon('chevron_right')}</a></li>`)}</ul>
+      <div class="decide">${decided.has(g.skill.skill_id) ? verdict(decided.get(g.skill.skill_id)) : nothing}
+        <div class="actions"><md-outlined-button @click=${decide(g.skill, 'review')}>Ulang di kelas (5 menit)</md-outlined-button><md-text-button @click=${decide(g.skill, 'skip')}>Tidak perlu</md-text-button></div></div>
     </details></li>`;
+    const toggleOffers = () => write('/v1/settings', 'PUT', { invitations: !review.data.invitations })
+      .then((s) => announce(s.invitations ? 'Ajakan otomatis aktif lagi.' : 'Ajakan otomatis dihentikan.'), () => {});
     return {
       role: 'guru', tab: 'guru',
       title: shared.length ? shared.length + ' skill perlu diulang bersama' : 'Belum ada skill yang perlu diulang bersama',
       body: html`<p class="lead">${shared.length
-        ? 'Tiap skill di bawah perlu diulang oleh ' + SHARED + ' siswa atau lebih, dari yang paling banyak. Buka satu skill untuk melihat siswanya.'
-        : 'Tidak ada skill yang perlu diulang oleh ' + SHARED + ' siswa atau lebih.'}</p>
+        ? 'Tiap skill di bawah perlu diulang oleh sekurangnya ' + pct(rule.escalate_share) + ' kelas (' + need + ' siswa), dari yang paling banyak. Buka satu skill untuk melihat siswanya dan memutuskan.'
+        : 'Tidak ada skill yang perlu diulang oleh ' + pct(rule.escalate_share) + ' kelas (' + need + ' siswa) atau lebih.'}</p>
         ${shared.length ? html`<ol class="list">${shown.map(group)}</ol>` : nothing}
         ${shared.length > shown.length ? html`<div class="actions"><md-outlined-button @click=${() => { ui.all = true; ui.focus = '.list > li:nth-child(' + (FIRST + 1) + ') summary'; draw(); }}>Tampilkan semua ${shared.length} skill</md-outlined-button></div>` : nothing}
-        ${all.length > shared.length ? html`<p class="lead">${all.length - shared.length} skill lain hanya perlu diulang oleh satu atau dua siswa. <a href="#/guru/siswa">Lihat per siswa</a>.</p>` : nothing}
+        ${all.length > shared.length ? html`<p class="lead">${all.length - shared.length} skill lain perlu diulang oleh lebih sedikit siswa; ajakan latihan pribadi sudah menanganinya. <a href="#/guru/siswa">Lihat per siswa</a>.</p>` : nothing}
+        ${held.length ? html`<section><h2>Ajakan dijeda (${held.length})</h2>
+          <p class="lead">Jawaban terakhir siswa ini sangat cepat atau ajakannya dibiarkan lewat, jadi ajakan otomatis berhenti sementara. Sapa secara pribadi.</p>
+          <ul class="list">${held.map((s) => html`<li><a class="row" href="#/guru/siswa/${s.student_id}"><span class="row__main"><span class="row__title">${s.display_name}</span></span>${icon('chevron_right')}</a></li>`)}</ul></section>` : nothing}
+        <section><h2>Ajakan latihan otomatis</h2>
+          <p class="lead">${review.data.invitations
+            ? 'Aktif. Tiap siswa mendapat paling banyak satu ajakan per hari dan tiga per minggu.'
+            : 'Dihentikan. Siswa tidak menerima ajakan, tetapi tetap bisa berlatih skill pilihannya sendiri.'}</p>
+          <div class="actions">${review.data.invitations
+            ? html`<md-outlined-button @click=${toggleOffers}>Hentikan ajakan otomatis</md-outlined-button>`
+            : html`<md-filled-button @click=${toggleOffers}>Aktifkan lagi</md-filled-button>`}</div></section>
         <details class="fold"><summary><h2>Cara daftar ini dibuat</h2>${icon('chevron_right')}</summary>
-          <p class="lead">Model memperkirakan peluang tiap siswa menjawab benar pada tiap skill. Sebuah skill ditandai perlu diulang bila siswa sudah menjawab sekurangnya ${rule.min_practice} soalnya dan perkiraannya di bawah ${pct(rule.below)}. Batas itu asumsi, bukan hasil pengujian, jadi daftar ini saran. Keputusan mengulang tetap pada guru.</p>
+          <p class="lead">Model memperkirakan peluang tiap siswa menjawab benar pada tiap skill. Sebuah skill ditandai perlu diulang bila siswa sudah menjawab sekurangnya ${rule.min_practice} soalnya dan perkiraannya di bawah ${pct(rule.below)}. Skill naik ke daftar ini bila perlu diulang oleh sekurangnya ${pct(rule.escalate_share)} kelas. Batas-batas itu asumsi, bukan hasil pengujian, jadi daftar ini saran. Keputusan mengulang tetap pada guru dan dicatat.</p>
         </details>`,
     };
   }
@@ -145,7 +170,7 @@
         <label class="field"><span class="sr-only">Cari siswa</span>${icon('search')}<input type="search" placeholder="Cari siswa" autocomplete="off" .value=${ui.query} @input=${search}></label>
         ${students.length ? html`<ul class="list">${students.map((s) => html`<li><a class="row" href="#/guru/siswa/${s.student_id}">
           <span class="row__main"><span class="row__title">${s.display_name}</span>
-          <span class="row__sub">${s.n_review_skills ? s.n_review_skills + ' skill perlu diulang' : 'Tidak ada skill yang perlu diulang'}</span></span>${icon('chevron_right')}</a></li>`)}</ul>`
+          <span class="row__sub">${s.n_review_skills ? s.n_review_skills + ' skill perlu diulang' : 'Tidak ada skill yang perlu diulang'}${s.guard === 'hold' ? ', ajakan dijeda' : ''}</span></span>${icon('chevron_right')}</a></li>`)}</ul>`
         : html`<p class="lead">Tidak ada siswa bernama "${ui.query}". Periksa ejaannya atau kosongkan pencarian.</p>`}`,
     };
   }
@@ -160,7 +185,7 @@
     const review = of('review'), ok = of('ok'), few = of('insufficient');
     return {
       role: 'guru', tab: 'guru/siswa', back, title: s.display_name,
-      body: html`<p class="lead">${review.length} dari ${practiced.length} skill yang pernah dilatih perlu diulang. Menjawab benar ${number.format(s.n_correct)} dari ${number.format(s.n_interactions)} soal, terakhir aktif ${ago(s.last_interaction_at)}.</p>
+      body: html`<p class="lead">${review.length} dari ${practiced.length} skill yang pernah dilatih perlu diulang. Menjawab benar ${number.format(s.n_correct)} dari ${number.format(s.n_interactions)} soal, terakhir aktif ${ago(s.last_interaction_at)}.${s.guard === 'hold' ? ' Ajakan otomatis untuk siswa ini sedang dijeda karena jawaban terakhirnya sangat cepat atau ajakannya dibiarkan lewat.' : ''}</p>
         <section><h2>Perlu diulang (${review.length})</h2>
           ${review.length ? rows(review) : html`<p class="lead">Tidak ada skill yang perlu diulang.</p>`}</section>
         ${ok.length ? fold('Cukup', ok.length, rows(ok)) : nothing}
@@ -186,20 +211,43 @@
     if (blocked) return { role: 'siswa', back, title: 'Halo', body: blocked };
     const s = student.data, link = (k) => '#/siswa/' + studentId + '/' + k.skill_id;
     const practiced = s.skills.filter((k) => k.basis === 'practiced').sort((a, b) => a.mastery - b.mastery);
-    const ready = practiced.filter((k) => k.practice_items);
-    const suggested = ready.filter((k) => k.level === 'review');
-    const next = suggested[0] || ready[0], others = suggested.slice(1, FIRST);
+    const inv = s.invitation, invited = inv && s.skills.find((k) => k.skill_id === inv.skill_id);
+    const others = practiced.filter((k) => k.practice_items && k.level === 'review' && k !== invited).slice(0, FIRST);
     const done = ui.done && ui.done.student_id === studentId && s.skills.find((k) => k.skill_id === ui.done.skill_id);
+    const act = (action, said) => () => write('/v1/students/' + studentId + '/invitation', 'POST', { action }).then(() => announce(said), () => {});
+    const own = 'Kamu tetap bisa berlatih skill pilihanmu di bawah.';
+    const NOTE = {
+      done: 'Kuis ajakan hari ini selesai. Ajakan berikutnya paling cepat besok. ' + own,
+      postponed: 'Ajakan ditunda sampai besok, dan itu tidak dihitung sebagai mengabaikan. ' + own,
+      off: 'Guru sedang menghentikan ajakan otomatis. ' + own,
+      budget: 'Kamu sudah mendapat tiga ajakan minggu ini, batas supaya latihan tidak berlebihan. ' + own,
+      none: 'Belum ada skill yang perlu diulang hari ini. ' + own,
+    };
+    let lead;
+    if (s.invitation_status === 'offered' && invited) {
+      const why = inv.reason === 'probe'
+        ? 'Cek acak: skill ini sudah cukup kamu kuasai, dan sesekali dicek supaya perkiraannya tetap jujur.'
+        : 'Terakhir kamu latih ' + ago(invited.last_practiced_at) + ', dan perkiraanmu di skill ini termasuk yang paling rendah.';
+      lead = html`<div class="panel">
+        <p class="label">Ajakan hari ini · ${inv.needed} soal, sekitar 2 menit</p>
+        <h2 class="panel__title" lang="en">${invited.title}</h2>
+        <p><strong>Mengapa sekarang?</strong> ${why}</p>
+        ${inv.answered ? html`<p>${inv.answered} dari ${inv.needed} soal sudah dijawab.</p>` : nothing}
+        <div class="actions"><md-filled-button href=${link(invited)}>${inv.answered ? 'Lanjutkan' : 'Mulai'}</md-filled-button>
+          <md-text-button @click=${act('postpone', 'Ajakan ditunda sampai besok.')}>Nanti saja</md-text-button></div>
+      </div>`;
+    } else if (s.invitation_status === 'hold') {
+      lead = html`<div class="notice"><p class="verdict">${icon('hourglass_empty')}Ajakan dijeda</p>
+        <p>Beberapa jawaban terakhirmu sangat cepat, jadi ajakan otomatis berhenti sementara. ${own}</p>
+        <div class="actions"><md-filled-button @click=${act('resume', 'Ajakan dimulai lagi.')}>Mulai lagi</md-filled-button></div></div>`;
+    } else {
+      lead = html`<p class="notice">${NOTE[s.invitation_status] || NOTE.none}</p>`;
+    }
     return {
       role: 'siswa', back, title: 'Halo, ' + s.display_name,
       body: html`${done ? html`<p class="notice notice--done" role="status">${icon('check_circle')}<span>Latihan <span lang="en">${done.title}</span> tercatat.${done.mastery > ui.done.before ? ' Perkiraanmu di skill ini naik.' : ''}</span></p>` : nothing}
-        ${next ? html`<div class="panel">
-          <p class="label">Latihan berikutnya</p>
-          <h2 class="panel__title" lang="en">${next.title}</h2>
-          <p>${next.level === 'review' ? 'Skill ini perlu diulang. Kerjakan beberapa soal untuk melatihnya lagi.' : 'Belum ada skill yang perlu diulang. Kamu tetap bisa berlatih skill ini.'}</p>
-          <div class="actions"><md-filled-button href=${link(next)}>Mulai latihan</md-filled-button></div>
-        </div>` : html`<p class="notice">Belum ada soal latihan untuk skill yang pernah kamu kerjakan.</p>`}
-        ${others.length ? html`<section><h2>Juga perlu diulang</h2><ul class="list">${others.map((k) => skillRow(k, { href: link(k) }))}</ul></section>` : nothing}
+        ${lead}
+        ${others.length ? html`<section><h2>Perlu diulang, pilih sendiri</h2><ul class="list">${others.map((k) => skillRow(k, { href: link(k) }))}</ul></section>` : nothing}
         ${fold('Semua skill yang pernah kamu latih', practiced.length, html`<ul class="list">${practiced.map((k) => skillRow(k, { href: k.practice_items ? link(k) : null, mixed: true }))}</ul>`)}`,
     };
   }
@@ -210,6 +258,7 @@
     const skill = student.data.skills.find((k) => String(k.skill_id) === skillId);
     if (!skill) return { role: 'siswa', back, title: 'Skill tidak ditemukan', body: html`<p class="lead">Skill ini tidak ada di daftar. Kembali dan pilih skill lain.</p>` };
     const p = ui.practice || (ui.practice = { phase: 'new', before: skill.mastery });
+    const inv = student.data.invitation && student.data.invitation.skill_id === skill.skill_id && student.data.invitation.status !== 'postponed' ? student.data.invitation : null;
     const url = '/v1/students/' + studentId + '/practice';
     const serve = (byUser) => {
       Object.assign(p, { phase: 'loading', choice: null, result: null, error: null, hint: false });
@@ -226,7 +275,7 @@
         (result) => {
           Object.assign(p, { phase: 'answered', result, error: null });
           ui.done = { student_id: studentId, skill_id: skill.skill_id, before: p.before };
-          announce(result.correct ? 'Benar.' : 'Belum tepat. Jawaban yang benar sudah ditandai.');
+          announce((result.correct ? 'Benar.' : 'Belum tepat. Jawaban yang benar sudah ditandai.') + (result.rapid ? ' ' + RAPID : ''));
           refresh('/v1/students');
           refresh('/v1/review');
         },
@@ -249,6 +298,8 @@
             : answered && i === r.selected_option ? html`<span class="option__mark">${icon('cancel')}Pilihanmu</span>` : nothing}
           </label>`)}</div>
         ${answered ? html`<p class="verdict">${icon(r.correct ? 'check_circle' : 'cancel')}${r.correct ? 'Benar.' : 'Belum tepat. Jawaban yang benar sudah ditandai.'}</p>` : nothing}
+        ${answered && r.rapid ? html`<p class="notice">${RAPID}</p>` : nothing}
+        ${inv ? html`<p class="caption">${inv.answered >= inv.needed ? 'Kuis ajakan hari ini selesai. Kamu boleh lanjut berlatih atau berhenti.' : 'Kuis ajakan: ' + inv.answered + ' dari ' + inv.needed + ' soal dijawab.'}</p>` : nothing}
         ${p.hint ? html`<p class="hint" role="alert">Pilih satu jawaban dulu.</p>` : nothing}
         ${p.error ? problem(p.error.status === 409 ? { title: p.error.title, detail: 'Soal ini sudah diganti di tab lain. Tekan Lewati untuk memuat soal baru.' } : p.error) : nothing}
         <div class="actions">

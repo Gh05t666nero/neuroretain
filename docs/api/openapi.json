@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "neuroretain",
-  "description": "\nPerkiraan penguasaan per skill matematika untuk satu kelas demo. Semua siswa dan riwayat\njawabannya **sintetis** dan dibuat ulang tiap server dinyalakan.\n\n- `mastery` adalah peluang siswa menjawab benar pada percobaan pertama tanpa bantuan saat ini,\n  dirata-rata atas soal skill itu yang dikenal model. Angka ini banyak diwarnai performa umum\n  terakhir siswa, jadi tampilkan bersama `n_practice`, `n_correct`, dan `last_practiced_at`.\n- `basis` menjelaskan asal angka: `practiced` (pernah dilatih), `prior_only` (belum pernah;\n  hanya perkiraan awal), `unavailable` (`mastery` kosong: model tidak mengenal soal skill itu).\n- `level` adalah status untuk ditampilkan: `review` (perlu diulang), `ok`, atau `insufficient`\n  (kurang dari 3 jawaban, jadi perkiraannya belum dipakai untuk saran).\n- Soal latihan berisi teks soal asli dari dataset dan hanya dilayani untuk peramban di mesin\n  yang sama; jangan disalin ke luar demo.\n- Galat berbentuk `{\"detail\": ...}`: kalimat, atau daftar letak kesalahan pada galat validasi.\n",
+  "description": "\nPerkiraan penguasaan per skill matematika untuk satu kelas demo. Semua siswa dan riwayat\njawabannya **sintetis** dan dibuat ulang tiap server dinyalakan.\n\n- `mastery` adalah peluang siswa menjawab benar pada percobaan pertama tanpa bantuan saat ini,\n  dirata-rata atas soal skill itu yang dikenal model. Angka ini banyak diwarnai performa umum\n  terakhir siswa, jadi tampilkan bersama `n_practice`, `n_correct`, dan `last_practiced_at`.\n- `basis` menjelaskan asal angka: `practiced` (pernah dilatih), `prior_only` (belum pernah;\n  hanya perkiraan awal), `unavailable` (`mastery` kosong: model tidak mengenal soal skill itu).\n- `level` adalah status untuk ditampilkan: `review` (perlu diulang), `ok`, atau `insufficient`\n  (kurang dari 3 jawaban, jadi perkiraannya belum dipakai untuk saran).\n- Ajakan latihan dibuat penjadwal harian: paling banyak 1 per hari dan\n  3 per minggu, 3 soal, 15% di antaranya\n  kuis cek acak atas skill berstatus cukup.\n- Fatigue Guard (`guard`): jawaban di bawah 3 detik dianggap tebakan dan\n  tidak dihitung ke perkiraan. Ajakan ditahan (`hold`) bila keterlibatan\n  E < 0.4 atau porsi ajakan kedaluwarsa A > 0.5; dilanjutkan\n  bila E > 0.6 dan A < 0.3,\n  atau bila siswa memilih mulai lagi.\n- Semua tulisan hanya diterima dari mesin yang sama; API tanpa autentikasi.\n- Soal latihan berisi teks soal asli dari dataset dan hanya dilayani untuk peramban di mesin\n  yang sama; jangan disalin ke luar demo.\n- Galat berbentuk `{\"detail\": ...}`: kalimat, atau daftar letak kesalahan pada galat validasi.\n",
   "version": "1.0.0"
  },
  "paths": {
@@ -106,6 +106,131 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/Review"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/decisions": {
+   "post": {
+    "summary": "Catat keputusan guru atas satu skill",
+    "operationId": "decide_v1_decisions_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DecisionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Decision"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/settings": {
+   "put": {
+    "summary": "Tombol henti ajakan otomatis",
+    "operationId": "settings_v1_settings_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Settings"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Settings"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/students/{student_id}/invitation": {
+   "post": {
+    "summary": "Tunda ajakan atau mulai lagi",
+    "operationId": "invitation_v1_students__student_id__invitation_post",
+    "parameters": [
+     {
+      "name": "student_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Student Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InvitationAction"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StudentDetail"
         }
        }
       }
@@ -259,6 +384,84 @@
     "title": "Answer",
     "description": "Satu jawaban di riwayat."
    },
+   "Decision": {
+    "properties": {
+     "skill_id": {
+      "type": "integer",
+      "title": "Skill Id"
+     },
+     "decision": {
+      "type": "string",
+      "enum": [
+       "review",
+       "skip"
+      ],
+      "title": "Decision",
+      "description": "`review`: diulang; `skip`: tidak."
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     },
+     "decided_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Decided At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "skill_id",
+     "decision",
+     "decided_at"
+    ],
+    "title": "Decision",
+    "description": "Keputusan guru yang tercatat."
+   },
+   "DecisionIn": {
+    "properties": {
+     "skill_id": {
+      "type": "integer",
+      "title": "Skill Id"
+     },
+     "decision": {
+      "type": "string",
+      "enum": [
+       "review",
+       "skip"
+      ],
+      "title": "Decision",
+      "description": "`review`: diulang; `skip`: tidak."
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     }
+    },
+    "type": "object",
+    "required": [
+     "skill_id",
+     "decision"
+    ],
+    "title": "DecisionIn",
+    "description": "Keputusan guru atas satu skill yang diusulkan untuk diulang di kelas."
+   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -271,6 +474,81 @@
     },
     "type": "object",
     "title": "HTTPValidationError"
+   },
+   "Invitation": {
+    "properties": {
+     "offer_id": {
+      "type": "integer",
+      "title": "Offer Id"
+     },
+     "skill_id": {
+      "type": "integer",
+      "title": "Skill Id"
+     },
+     "reason": {
+      "type": "string",
+      "enum": [
+       "review",
+       "probe"
+      ],
+      "title": "Reason",
+      "description": "`review`: skill perlu diulang; `probe`: kuis cek acak atas skill berstatus cukup."
+     },
+     "offered_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Offered At"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "offered",
+       "done",
+       "postponed"
+      ],
+      "title": "Status"
+     },
+     "answered": {
+      "type": "integer",
+      "title": "Answered",
+      "description": "Soal skill ini yang sudah dijawab sejak ajakan dibuat."
+     },
+     "needed": {
+      "type": "integer",
+      "title": "Needed"
+     }
+    },
+    "type": "object",
+    "required": [
+     "offer_id",
+     "skill_id",
+     "reason",
+     "offered_at",
+     "status",
+     "answered",
+     "needed"
+    ],
+    "title": "Invitation",
+    "description": "Ajakan latihan yang sedang berlaku untuk seorang siswa."
+   },
+   "InvitationAction": {
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "postpone",
+       "resume"
+      ],
+      "title": "Action",
+      "description": "`postpone`: Nanti saja (tidak dianggap mengabaikan); `resume`: mulai lagi setelah ajakan ditahan."
+     }
+    },
+    "type": "object",
+    "required": [
+     "action"
+    ],
+    "title": "InvitationAction",
+    "description": "Tindakan siswa atas ajakannya."
    },
    "ModelCard": {
     "properties": {
@@ -405,13 +683,25 @@
      "correct_option": {
       "type": "integer",
       "title": "Correct Option"
+     },
+     "seconds": {
+      "type": "number",
+      "title": "Seconds",
+      "description": "Waktu dari soal disajikan sampai jawaban diterima."
+     },
+     "rapid": {
+      "type": "boolean",
+      "title": "Rapid",
+      "description": "True bila terlalu cepat: dicatat, tetapi tidak dihitung."
      }
     },
     "type": "object",
     "required": [
      "correct",
      "selected_option",
-     "correct_option"
+     "correct_option",
+     "seconds",
+     "rapid"
     ],
     "title": "PracticeResult",
     "description": "Hasil penilaian. Kiriman ulang mengembalikan hasil pertama tanpa mencatat jawaban baru."
@@ -427,12 +717,27 @@
       },
       "type": "array",
       "title": "Items"
+     },
+     "decisions": {
+      "items": {
+       "$ref": "#/components/schemas/Decision"
+      },
+      "type": "array",
+      "title": "Decisions",
+      "description": "Keputusan terakhir guru per skill."
+     },
+     "invitations": {
+      "type": "boolean",
+      "title": "Invitations",
+      "description": "False bila guru menghentikan ajakan otomatis."
      }
     },
     "type": "object",
     "required": [
      "rule",
-     "items"
+     "items",
+     "decisions",
+     "invitations"
     ],
     "title": "Review",
     "description": "Skill yang pernah dilatih dengan perkiraan di bawah ambang, dari yang terendah."
@@ -469,15 +774,35 @@
      "min_practice": {
       "type": "integer",
       "title": "Min Practice"
+     },
+     "escalate_share": {
+      "type": "number",
+      "title": "Escalate Share",
+      "description": "Porsi kelas sebelum sebuah skill naik ke guru."
      }
     },
     "type": "object",
     "required": [
      "below",
-     "min_practice"
+     "min_practice",
+     "escalate_share"
     ],
     "title": "ReviewRule",
     "description": "Aturan daftar ulang, untuk ditampilkan ke guru. Ambang bawaan asumsi, bukan validasi."
+   },
+   "Settings": {
+    "properties": {
+     "invitations": {
+      "type": "boolean",
+      "title": "Invitations"
+     }
+    },
+    "type": "object",
+    "required": [
+     "invitations"
+    ],
+    "title": "Settings",
+    "description": "Tombol henti: `invitations` false menghentikan semua ajakan otomatis."
    },
    "Skill": {
     "properties": {
@@ -595,6 +920,15 @@
       "type": "integer",
       "title": "N Review Skills"
      },
+     "guard": {
+      "type": "string",
+      "enum": [
+       "go",
+       "hold"
+      ],
+      "title": "Guard",
+      "description": "Fatigue Guard: `hold` = ajakan ditahan."
+     },
      "n_correct": {
       "type": "integer",
       "title": "N Correct"
@@ -632,6 +966,40 @@
       "type": "array",
       "title": "History",
       "description": "50 jawaban terbaru, terbaru dulu."
+     },
+     "invitation": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Invitation"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "invitation_status": {
+      "type": "string",
+      "enum": [
+       "offered",
+       "done",
+       "postponed",
+       "budget",
+       "hold",
+       "off",
+       "none"
+      ],
+      "title": "Invitation Status",
+      "description": "Keadaan ajakan: tiga status pertama punya `invitation`; `budget` = kuota habis, `hold` = ditahan Fatigue Guard, `off` = dihentikan guru, `none` = tidak ada skill untuk diajak."
+     },
+     "engagement": {
+      "type": "number",
+      "title": "Engagement",
+      "description": "E: rerata bergerak jawaban serius sejak mulai lagi."
+     },
+     "expired_share": {
+      "type": "number",
+      "title": "Expired Share",
+      "description": "A: porsi ajakan terbaru yang kedaluwarsa."
      }
     },
     "type": "object",
@@ -639,13 +1007,18 @@
      "student_id",
      "display_name",
      "n_review_skills",
+     "guard",
      "n_correct",
      "n_interactions",
      "last_interaction_at",
      "review_below",
      "min_practice",
      "skills",
-     "history"
+     "history",
+     "invitation",
+     "invitation_status",
+     "engagement",
+     "expired_share"
     ],
     "title": "StudentDetail",
     "description": "Semua yang ditampilkan tentang satu siswa."
@@ -663,13 +1036,23 @@
      "n_review_skills": {
       "type": "integer",
       "title": "N Review Skills"
+     },
+     "guard": {
+      "type": "string",
+      "enum": [
+       "go",
+       "hold"
+      ],
+      "title": "Guard",
+      "description": "Fatigue Guard: `hold` = ajakan ditahan."
      }
     },
     "type": "object",
     "required": [
      "student_id",
      "display_name",
-     "n_review_skills"
+     "n_review_skills",
+     "guard"
     ],
     "title": "StudentSummary",
     "description": "Ringkasan satu siswa demo."

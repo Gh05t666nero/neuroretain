@@ -2,7 +2,7 @@
 
 Sistem *knowledge tracing* untuk matematika SMP: dari riwayat jawaban seorang siswa, model memperkirakan peluang ia menjawab benar pada tiap keterampilan (skill), supaya guru tahu siapa perlu mengulang apa.
 
-Repo ini memuat satu notebook (dari data mentah sampai model), paket Python, API HTTP, dan demo web untuk guru dan siswa.
+Repo ini memuat satu notebook (dari data mentah sampai model), paket Python, API HTTP, dan demo web untuk guru dan siswa. Analisis sistem cerdas (lima elemen, tujuan berlapis, berpikir sistem) ada di deck kelompok, bukan di repo ini.
 
 ## Hasil
 
@@ -29,13 +29,13 @@ Semua angka berasal dari `notebooks/neuroretain.ipynb`; metrik model akhir ikut 
 
 | Letak | Isi |
 |---|---|
-| `notebooks/neuroretain.ipynb` | Seluruh pekerjaan: (1) audit, pembersihan, pembagian data, fitur; (2) pembanding dan model klasik; (3) jaringan berulang; (4) evaluasi uji, kalibrasi, pembacaan retensi; (5) ekspor ONNX dan contoh inferensi; (6) analisis sistem cerdas |
-| `src/neuroretain/` | Paket: `config`, `data`, `splits`, `features`, `models`, `train`, `evaluate`, `export`, `inference`, `plots`, `api` (API HTTP), `demo` (kelas sintetis), `practice` (bank soal latihan) |
+| `notebooks/neuroretain.ipynb` | Seluruh pekerjaan: (1) audit, pembersihan, pembagian data, fitur; (2) pembanding dan model klasik; (3) jaringan berulang; (4) evaluasi uji, kalibrasi, pembacaan retensi; (5) ekspor ONNX dan contoh inferensi |
+| `src/neuroretain/` | Paket: `config`, `data`, `splits`, `features`, `models`, `train`, `evaluate`, `export`, `inference`, `plots`, `api` (API HTTP dan log kejadian), `rules` (aturan ajakan dan Fatigue Guard), `demo` (kelas sintetis), `practice` (bank soal latihan) |
 | `src/neuroretain/web/` | Demo web: `index.html`, `app.js`, `app.css`, dan `vendor/` (Material Web, tema warna, fon) |
 | `src/neuroretain/resources/ccss_to_fase_d.csv` | Tabel asumsi pemetaan CCSS ke elemen Fase D, dengan alasan per baris |
-| `docs/figures/` | Sepuluh gambar keluaran notebook (hanya agregat) |
+| `docs/figures/` | Sembilan gambar keluaran notebook (hanya agregat) |
 | `docs/api/openapi.json` | Kontrak API; diuji sama dengan aplikasinya |
-| `tests/` | Pengujian fitur bebas bocor, pembagian data, model, kesetaraan ONNX, API, dan pemindai keluaran notebook |
+| `tests/` | Pengujian fitur bebas bocor, pembagian data, model, kesetaraan ONNX, aturan orkestrasi, API, dan pemindai keluaran notebook |
 | `tools/web-vendor/` | Skrip pembuat ulang isi `web/vendor/`; hanya perlu saat versi Material diganti |
 | `data/`, `models/`, isi `docs/` selain dua folder di atas | **Tidak masuk git** (lihat aturan data) |
 
@@ -78,23 +78,37 @@ Demo ada di `http://127.0.0.1:8000/` dan dokumentasi interaktif di `/docs`. Serv
 | `GET /v1/students/{student_id}` | Satu siswa: semua skill dengan perkiraan dan statusnya, 50 jawaban terbaru |
 | `GET /v1/review?below=` | Siapa perlu mengulang apa: pasangan siswa–skill berstatus perlu diulang |
 | `GET /v1/students/{student_id}/practice?skill_id=` | Satu soal latihan pilihan ganda tanpa kuncinya |
-| `POST /v1/students/{student_id}/practice` | Menilai jawaban di server dan mencatatnya; kiriman ulang mengembalikan hasil pertama |
+| `POST /v1/students/{student_id}/practice` | Menilai jawaban di server dan mencatatnya beserta lama menjawab; kiriman ulang mengembalikan hasil pertama |
+| `POST /v1/students/{student_id}/invitation` | Siswa menunda ajakan (`postpone`) atau mulai lagi setelah ajakan ditahan (`resume`) |
+| `POST /v1/decisions` | Keputusan guru atas satu skill: diulang di kelas (`review`) atau tidak (`skip`), dengan alasan opsional |
+| `PUT /v1/settings` | Tombol henti: `{"invitations": false}` menghentikan semua ajakan otomatis |
 
 Tiap skill yang pernah dilatih punya satu status: **perlu diulang** (perkiraan di bawah 0,5), **cukup**, atau **data belum cukup** (kurang dari tiga jawaban, sehingga perkiraannya belum dipakai untuk saran). Ambang 0,5 adalah asumsi, bukan hasil validasi.
+
+Di atas perkiraan itu berjalan aturan orkestrasi dari deck NeuroRetain (`src/neuroretain/rules.py`, angka di `config.py`; semuanya nilai awal yang perlu dikalibrasi saat uji coba):
+
+| Aturan | Isi |
+|---|---|
+| Ajakan harian | Penjadwal membuat paling banyak 1 ajakan per hari dan 3 per minggu, berisi 3 soal, untuk skill *perlu diulang* dengan perkiraan terendah; skill yang sama tidak diajak lagi dalam 2 hari |
+| Kuis cek acak | 15% ajakan memilih acak skill berstatus *cukup*, supaya model juga melihat hasil pada skill yang dikira sudah aman |
+| Fatigue Guard | Jawaban di bawah 3 detik dianggap tebakan: dicatat, tetapi tidak dihitung ke perkiraan maupun ke penyelesaian kuis. Ajakan ditahan bila keterlibatan E (rerata bergerak jawaban serius, bobot 0,3) di bawah 0,4 atau porsi ajakan kedaluwarsa (48 jam) A di atas 0,5; dilanjutkan bila E di atas 0,6 dan A di bawah 0,3, atau bila siswa menekan *Mulai lagi*. *Nanti saja* tidak dihitung mengabaikan |
+| Eskalasi ke guru | Skill naik ke layar guru bila perlu diulang oleh sekurangnya 30% kelas; guru memutuskan diulang atau tidak, dan keputusannya dicatat |
+| Tombol henti | Guru bisa menghentikan semua ajakan; latihan pilihan sendiri tetap jalan |
 
 Demo dibuka dengan memilih peran satu kali, dan tiap layar menjawab satu pertanyaan:
 
 | Peran | Layar |
 |---|---|
-| Guru | **Perlu diulang**: skill yang perlu diulang oleh tiga siswa atau lebih, dari yang paling banyak; tiap skill bisa dibuka untuk melihat siswanya. **Siswa**: daftar siswa yang bisa dicari, lalu satu siswa dengan skill yang perlu diulang, skill lain, dan jawaban terbarunya |
-| Siswa | Pilih nama samaran, lihat satu latihan berikutnya beserta alasannya, kerjakan soal, lalu lihat perubahan perkiraannya |
+| Guru | **Perlu diulang**: skill yang perlu diulang oleh sekurangnya 30% kelas, dari yang paling banyak; tiap skill bisa dibuka untuk melihat siswanya dan diputuskan (*Ulang di kelas* / *Tidak perlu*). Di bawahnya siswa yang ajakannya dijeda dan tombol henti ajakan. **Siswa**: daftar siswa yang bisa dicari, lalu satu siswa dengan skill yang perlu diulang, skill lain, dan jawaban terbarunya |
+| Siswa | Pilih nama samaran, lihat ajakan hari ini beserta *Mengapa sekarang?* (bisa *Mulai* atau *Nanti saja*), atau pilih skill sendiri; kerjakan soal, lalu lihat perubahan perkiraannya |
 | Dosen | **Tentang model** (tautan di kaki halaman): metrik uji dan keterbatasan |
 
 Rancangan antarmukanya mengikuti pedoman resmi Material Design 3, WCAG 2.2 dan WAI-ARIA APG, GOV.UK Design System, serta Nielsen Norman Group: satu kolom baca, satu hal utama per layar, rincian dibuka atas permintaan, status selalu berupa kata dan ikon (warna hanya penguat), dan persentase hanya tampil untuk guru sebagai keterangan.
 
-- Kelas, siswa, dan riwayat adalah **data sintetis** yang dibuat ulang tiap server dinyalakan (`src/neuroretain/demo.py`). Tanpa login dan tanpa penyimpanan.
+- Kelas, siswa, dan riwayat awal adalah **data sintetis** yang dibuat ulang tiap server dinyalakan (`src/neuroretain/demo.py`). Tanpa login.
+- Setiap kejadian demo (ajakan, penundaan, jawaban dengan waktu tampil dan waktu jawab, keputusan guru, tombol henti) dicatat sebagai satu baris di SQLite `data/demo.sqlite` (atau `NEURORETAIN_DB`) beserta sidik model, lalu diputar ulang saat server menyala. Log hanya memuat ID soal, tidak pernah teks soal. Hapus berkas itu untuk mengulang demo dari awal.
 - **Soal latihan memakai teks soal asli dataset.** Teks itu dibaca dari `data/raw/` saat server menyala dan hanya dikirim ke peramban di mesin yang sama (403 untuk yang lain); tidak masuk git, kontrak API, log, atau pengujian. Menayangkan layar latihan kepada orang di luar kelompok berarti teks soal keluar dari lingkup itu dan perlu keputusan kelompok. Untuk demo tanpa teks asli, arahkan `NEURORETAIN_PROBLEMS_CSV` ke berkas soal buatan sendiri dengan kolom yang sama. Tanpa berkas soal, layar lain tetap jalan.
-- API hanya untuk localhost dan tanpa autentikasi.
+- API hanya untuk localhost dan tanpa autentikasi; semua tulisan ditolak (403) dari mesin lain.
 - Tanpa langkah build: templat Lit di atas token warna Material Design 3. Tombol, ikon, dan indikator proses memakai [Material Web](https://github.com/material-components/material-web) 2.5.0; daftar, opsi jawaban, dan bagian yang bisa dibuka memakai elemen HTML asli supaya terbaca benar oleh pembaca layar. `web/vendor/` adalah hasil bangun; membuat ulang: `cd tools/web-vendor && npm install --ignore-scripts && npm run build`.
 - Tampilan mengikuti tema terang atau gelap perangkat, dan server meminta peramban selalu memeriksa ulang berkasnya supaya demo yang diperbarui tidak tampil dengan berkas lama.
 - Setelah mengubah endpoint, perbarui kontraknya: `uv run python -X utf8 -m neuroretain.api > docs/api/openapi.json`.
@@ -141,12 +155,11 @@ Dataset berlisensi CC BY-NC 4.0 dan terikat perjanjian penggunaan data.
 - **Titik lemah**: sepuluh jawaban pertama seorang siswa (AUC 0,780), soal baru (model terlalu optimis sekitar 3 poin), dan pembedaan antarskill di dalam satu siswa (jarak teramati 14,6 poin dimampatkan menjadi 11,7).
 - **Retensi tidak terukur**, karena dataset hanya mencatat waktu selesai dan siswa yang kembali setelah jeda panjang tidak terpilih acak.
 - **Target model** adalah "benar pada percobaan pertama tanpa bantuan", wakil dari penguasaan.
-- **Angka konteks Indonesia** di notebook bagian 6.1 (PISA 2025, TKA 2026, numerasi) berasal dari penelusuran sumber dan perlu dicocokkan dengan dokumen resminya sebelum dikutip di laporan.
 - Model yang diekspor adalah model yang dinilai; belum dilatih ulang dengan seluruh data.
 
 ## Pekerjaan berikutnya
 
 1. Mengujikan demo web kepada guru dan siswa, lalu memutuskan apakah teks soal boleh tampil di luar kelompok.
-2. Mencatat keputusan guru atas saran (terima, ganti, tolak) dan membatasi jumlah latihan per siswa.
+2. Mengkalibrasi aturan orkestrasi (ambang 0,5, batas tebakan 3 detik, E dan A, porsi cek acak, 30% kelas) dari log uji coba, dan mengganti batas tebakan tetap dengan rumus deck berbasis rerata waktu per soal.
 3. Mengumpulkan data siswa Indonesia dengan waktu mulai dan waktu selesai tercatat terpisah, lalu melatih dan menilai ulang.
 4. Menyiapkan pemantauan kinerja dan pelatihan ulang berkala.

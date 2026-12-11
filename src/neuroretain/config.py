@@ -91,3 +91,19 @@ HORIZONS_DAYS = (0, 7)
 REVIEW_BELOW = 0.5
 MIN_PRACTICE = 3
 DEMO_STUDENTS = 30
+
+# Orkestrasi demo: ajakan latihan, Fatigue Guard, dan eskalasi ke guru. Nilai awal dari deck
+# NeuroRetain (slide cadangan "Parameter awal"); semuanya asumsi yang dikalibrasi saat uji coba.
+DEMO_DB = ROOT / "data" / "demo.sqlite"  # log kejadian demo; bisa diganti NEURORETAIN_DB
+QUIZ_ITEMS = 3  # soal per kuis mikro
+QUIZ_PER_DAY = 1
+QUIZ_PER_WEEK = 3
+QUIZ_EXPIRY_HOURS = 48  # ajakan yang belum selesai selama ini dihitung kedaluwarsa
+MIN_GAP_DAYS = 2  # jarak minimum dua ajakan untuk skill yang sama
+PROBE_SHARE = 0.15  # porsi ajakan yang menjadi kuis cek acak atas skill berstatus cukup
+RAPID_SECONDS = 3.0  # jawaban lebih cepat dari ini dianggap tebakan dan tidak dihitung
+EWMA_ALPHA = 0.3  # bobot jawaban terbaru pada keterlibatan E
+GUARD_WINDOW_DAYS = 14  # jendela ajakan untuk porsi kedaluwarsa A
+HOLD_BELOW_E, HOLD_ABOVE_A = 0.4, 0.5  # LANJUT -> TAHAN bila E < 0,4 atau A > 0,5
+RESUME_ABOVE_E, RESUME_BELOW_A = 0.6, 0.3  # TAHAN -> LANJUT bila E > 0,6 dan A < 0,3
+ESCALATE_SHARE = 0.30  # skill naik ke guru bila perlu diulang oleh sekurangnya porsi kelas ini

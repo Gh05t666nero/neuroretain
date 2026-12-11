@@ -1,11 +1,16 @@
-"""API HTTP untuk demo web: perkiraan penguasaan satu kelas sintetis dan soal latihannya.
+"""API HTTP untuk demo web: perkiraan penguasaan satu kelas sintetis, ajakan latihan, dan soal.
+
+Setiap kejadian (ajakan, penundaan, jawaban, keputusan guru, tombol henti) dicatat sebagai satu
+baris di SQLite dan diputar ulang saat server menyala, jadi keadaan demo bertahan.
 
 Jalankan dengan ``uv run fastapi dev src/neuroretain/api.py``; kontraknya ada di ``/docs``.
 """
 
+import json
 import mimetypes
 import os
 import random
+import sqlite3
 import threading
 import time
 from collections import Counter, defaultdict
@@ -19,7 +24,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from neuroretain import config
+from neuroretain import config, rules
 from neuroretain.demo import build_class
 from neuroretain.inference import Predictor
 from neuroretain.practice import load_practice
@@ -42,6 +47,15 @@ jawabannya **sintetis** dan dibuat ulang tiap server dinyalakan.
   hanya perkiraan awal), `unavailable` (`mastery` kosong: model tidak mengenal soal skill itu).
 - `level` adalah status untuk ditampilkan: `review` (perlu diulang), `ok`, atau `insufficient`
   (kurang dari {config.MIN_PRACTICE} jawaban, jadi perkiraannya belum dipakai untuk saran).
+- Ajakan latihan dibuat penjadwal harian: paling banyak {config.QUIZ_PER_DAY} per hari dan
+  {config.QUIZ_PER_WEEK} per minggu, {config.QUIZ_ITEMS} soal, {config.PROBE_SHARE:.0%} di antaranya
+  kuis cek acak atas skill berstatus cukup.
+- Fatigue Guard (`guard`): jawaban di bawah {config.RAPID_SECONDS:g} detik dianggap tebakan dan
+  tidak dihitung ke perkiraan. Ajakan ditahan (`hold`) bila keterlibatan
+  E < {config.HOLD_BELOW_E} atau porsi ajakan kedaluwarsa A > {config.HOLD_ABOVE_A}; dilanjutkan
+  bila E > {config.RESUME_ABOVE_E} dan A < {config.RESUME_BELOW_A},
+  atau bila siswa memilih mulai lagi.
+- Semua tulisan hanya diterima dari mesin yang sama; API tanpa autentikasi.
 - Soal latihan berisi teks soal asli dari dataset dan hanya dilayani untuk peramban di mesin
   yang sama; jangan disalin ke luar demo.
 - Galat berbentuk `{{"detail": ...}}`: kalimat, atau daftar letak kesalahan pada galat validasi.
@@ -94,6 +108,7 @@ class StudentSummary(BaseModel):
     student_id: str
     display_name: str
     n_review_skills: int
+    guard: Literal["go", "hold"] = Field(description="Fatigue Guard: `hold` = ajakan ditahan.")
 
 
 class Students(BaseModel):
@@ -112,6 +127,21 @@ class Answer(BaseModel):
     end_time: datetime
 
 
+class Invitation(BaseModel):
+    """Ajakan latihan yang sedang berlaku untuk seorang siswa."""
+
+    offer_id: int
+    skill_id: int
+    reason: Literal["review", "probe"] = Field(
+        description="`review`: skill perlu diulang; `probe`: kuis cek acak atas skill "
+        "berstatus cukup."
+    )
+    offered_at: datetime
+    status: Literal["offered", "done", "postponed"]
+    answered: int = Field(description="Soal skill ini yang sudah dijawab sejak ajakan dibuat.")
+    needed: int
+
+
 class StudentDetail(StudentSummary):
     """Semua yang ditampilkan tentang satu siswa."""
 
@@ -122,6 +152,16 @@ class StudentDetail(StudentSummary):
     min_practice: int = Field(description="Jawaban minimum sebelum perkiraan dipakai untuk saran.")
     skills: list[Skill]
     history: list[Answer] = Field(description=f"{HISTORY_SHOWN} jawaban terbaru, terbaru dulu.")
+    invitation: Invitation | None
+    invitation_status: Literal["offered", "done", "postponed", "budget", "hold", "off", "none"] = (
+        Field(
+            description="Keadaan ajakan: tiga status pertama punya `invitation`; `budget` = kuota "
+            "habis, `hold` = ditahan Fatigue Guard, `off` = dihentikan guru, `none` = tidak ada "
+            "skill untuk diajak."
+        )
+    )
+    engagement: float = Field(description="E: rerata bergerak jawaban serius sejak mulai lagi.")
+    expired_share: float = Field(description="A: porsi ajakan terbaru yang kedaluwarsa.")
 
 
 class ReviewRule(BaseModel):
@@ -129,6 +169,36 @@ class ReviewRule(BaseModel):
 
     below: float
     min_practice: int
+    escalate_share: float = Field(description="Porsi kelas sebelum sebuah skill naik ke guru.")
+
+
+class DecisionIn(BaseModel):
+    """Keputusan guru atas satu skill yang diusulkan untuk diulang di kelas."""
+
+    skill_id: int
+    decision: Literal["review", "skip"] = Field(description="`review`: diulang; `skip`: tidak.")
+    reason: str | None = Field(None, max_length=200)
+
+
+class Decision(DecisionIn):
+    """Keputusan guru yang tercatat."""
+
+    decided_at: datetime
+
+
+class Settings(BaseModel):
+    """Tombol henti: `invitations` false menghentikan semua ajakan otomatis."""
+
+    invitations: bool
+
+
+class InvitationAction(BaseModel):
+    """Tindakan siswa atas ajakannya."""
+
+    action: Literal["postpone", "resume"] = Field(
+        description="`postpone`: Nanti saja (tidak dianggap mengabaikan); `resume`: mulai lagi "
+        "setelah ajakan ditahan."
+    )
 
 
 class ReviewItem(BaseModel):
@@ -144,6 +214,8 @@ class Review(BaseModel):
 
     rule: ReviewRule
     items: list[ReviewItem]
+    decisions: list[Decision] = Field(description="Keputusan terakhir guru per skill.")
+    invitations: bool = Field(description="False bila guru menghentikan ajakan otomatis.")
 
 
 class PracticeItem(BaseModel):
@@ -169,6 +241,8 @@ class PracticeResult(BaseModel):
     correct: bool
     selected_option: int
     correct_option: int
+    seconds: float = Field(description="Waktu dari soal disajikan sampai jawaban diterima.")
+    rapid: bool = Field(description="True bila terlalu cepat: dicatat, tetapi tidak dihitung.")
 
 
 def level_of(skill: dict, below: float) -> str | None:
@@ -186,15 +260,17 @@ def display_name(student_id: str) -> str:
 
 
 class Service:
-    """The loaded model plus the in-memory demo class."""
+    """The loaded model, the demo class, and the event log that drives offers and the guard."""
 
-    def __init__(self, model_dir: Path, problems_csv: Path) -> None:
-        """Load the model and the practice bank, then simulate the class up to now."""
+    def __init__(self, model_dir: Path, problems_csv: Path, db_path: Path) -> None:
+        """Load the model and the practice bank, simulate the class, then replay the event log."""
         if not model_dir.is_dir():
             raise RuntimeError(f"Folder model tidak ditemukan: {model_dir}")
+        self.clock = time.time  # diganti di pengujian
         self.predictor = Predictor(model_dir)
+        self.model_sha = self.predictor.manifest["model"]["sha256"]
         skill_id = {s["skill_index"]: s["skill_id"] for s in self.predictor.skills}
-        known = {  # problem_id -> skill_id, untuk soal yang dikenal model
+        self.known = known = {  # problem_id -> skill_id, untuk soal yang dikenal model
             item["problem_id"]: [skill_id[index] for index in item["skill_indices"]]
             for item in self.predictor.manifest["items"]
             if not item["unseen"]
@@ -219,9 +295,115 @@ class Service:
             student_id: [event | {"skill_ids": known[event["problem_id"]]} for event in events]
             for student_id, events in build_class(self.predictor, self.now, prefer).items()
         }
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.active: dict[str, dict] = {}  # student_id -> soal yang sedang disajikan
         self.estimates = lru_cache(maxsize=512)(self._estimates)
+        self.live: dict[str, list[dict]] = defaultdict(list)  # jawaban demo, termasuk tebakan
+        self.offers: dict[str, list[dict]] = defaultdict(list)
+        self.guard: dict[str, str] = dict.fromkeys(self.students, "go")
+        self.resumed_at: dict[str, float] = {}
+        self.decisions: dict[int, dict] = {}  # skill_id -> keputusan terakhir guru
+        self.invitations_on = True
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(db_path, check_same_thread=False)
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, at REAL NOT NULL, "
+            "student_id TEXT, kind TEXT NOT NULL, data TEXT NOT NULL)"
+        )
+        for row_id, at, student_id, kind, data in self.db.execute(
+            "SELECT id, at, student_id, kind, data FROM log ORDER BY id"
+        ):
+            self.apply(row_id, at, student_id, kind, json.loads(data))
+        for events in self.students.values():  # jawaban lama terselip di antara riwayat sintetis
+            events.sort(key=lambda event: event["end_time"])
+
+    def record(self, kind: str, student_id: str | None, data: dict) -> int:
+        """Append one event to the log and apply it; returns its id. Never stores problem text."""
+        with self.lock:
+            at = self.clock()
+            row = (at, student_id, kind, json.dumps(data))
+            row_id = self.db.execute(
+                "INSERT INTO log (at, student_id, kind, data) VALUES (?, ?, ?, ?)", row
+            ).lastrowid
+            self.db.commit()
+            self.apply(row_id, at, student_id, kind, data)
+            return row_id
+
+    def apply(self, row_id: int, at: float, student_id: str | None, kind: str, data: dict) -> None:
+        """Change the in-memory state for one logged event (live or replayed)."""
+        if student_id is not None and student_id not in self.students:
+            return  # kelas demo berubah sejak kejadian ini dicatat
+        if kind == "answer":
+            if not data["rapid"] and data["problem_id"] in self.known:
+                self.students[student_id].append(
+                    {
+                        "problem_id": data["problem_id"],
+                        "skill_ids": self.known[data["problem_id"]],
+                        "correct": data["correct"],
+                        "end_time": at,
+                        "hint_count": 0,
+                        "saw_answer": False,
+                    }
+                )
+            self.live[student_id].append(
+                {"answered_at": at, "skill_ids": data["skill_ids"], "rapid": data["rapid"]}
+            )
+            self.update_guard(student_id, at)
+        elif kind == "offer":
+            offer = {"id": row_id, "at": at, "postponed_at": None}
+            self.offers[student_id].append(offer | data)
+        elif kind == "postpone":
+            for offer in self.offers[student_id]:
+                if offer["id"] == data["offer_id"]:
+                    offer["postponed_at"] = at
+        elif kind == "resume":
+            self.guard[student_id], self.resumed_at[student_id] = "go", at
+        elif kind == "decision":
+            self.decisions[data["skill_id"]] = data | {"decided_at": at}
+        elif kind == "setting":
+            self.invitations_on = data["invitations"]
+
+    def update_guard(self, student_id: str, now: float) -> tuple[float, float]:
+        """Re-evaluate the Fatigue Guard from activity since the last resume; returns (E, A)."""
+        since = self.resumed_at.get(student_id, 0.0)
+        answers = [a for a in self.live[student_id] if a["answered_at"] > since]
+        offers = [o for o in self.offers[student_id] if o["at"] > since]
+        e = rules.engagement([a["rapid"] for a in answers])
+        a = rules.expired_share(offers, self.live[student_id], now)
+        self.guard[student_id] = rules.next_guard(self.guard[student_id], e, a)
+        return e, a
+
+    def current_offer(self, student_id: str, now: float) -> dict | None:
+        """Return the latest offer with its status while it still applies: open, or made today."""
+        offers = self.offers[student_id]
+        if not offers:
+            return None
+        offer = offers[-1]
+        status = rules.offer_status(offer, self.live[student_id], now)
+        if status == "offered" or (status != "expired" and rules.same_day(offer["at"], now)):
+            return offer | {"status": status}
+        return None
+
+    def tick(self, student_id: str) -> None:
+        """Run the daily scheduler for one student: re-check the guard, then offer if allowed."""
+        with self.lock:
+            now = self.clock()
+            self.update_guard(student_id, now)
+            offers = self.offers[student_id]
+            if (
+                not self.invitations_on
+                or self.guard[student_id] == "hold"
+                or self.current_offer(student_id, now)
+                or not rules.budget_left(offers, now)
+            ):
+                return
+            day = datetime.fromtimestamp(now).date().isoformat()
+            rng = random.Random(f"{student_id}:{day}")  # stabil sepanjang hari
+            pick = rules.choose_offer(self.skills(student_id), offers, now, rng)
+            if pick:
+                skill, reason = pick
+                data = {"skill_id": skill["skill_id"], "reason": reason, "model": self.model_sha}
+                self.record("offer", student_id, data)
 
     def events(self, student_id: str) -> list[dict]:
         """Return a demo student's answers in time order, or raise the 404."""
@@ -259,11 +441,41 @@ class Service:
 
     def student(self, student_id: str) -> dict:
         """Build everything shown about a demo student, using the default review rule."""
-        events, skills = self.events(student_id), self.skills(student_id)
+        events = self.events(student_id)
+        self.tick(student_id)
+        skills = self.skills(student_id)
+        with self.lock:
+            now = self.clock()
+            e, a = self.update_guard(student_id, now)
+            offer = self.current_offer(student_id, now)
+            if not self.invitations_on:
+                status = "off"
+            elif self.guard[student_id] == "hold":
+                status = "hold"
+            elif offer:
+                status = offer["status"]
+            else:
+                budget = rules.budget_left(self.offers[student_id], now)
+                status = "none" if budget else "budget"
+            invitation = offer and {
+                "offer_id": offer["id"],
+                "skill_id": offer["skill_id"],
+                "reason": offer["reason"],
+                "offered_at": offer["at"],
+                "status": offer["status"],
+                "answered": rules.answered(offer, self.live[student_id]),
+                "needed": config.QUIZ_ITEMS,
+            }
+            guard = self.guard[student_id]
         return {
             "student_id": student_id,
             "display_name": display_name(student_id),
             "n_review_skills": sum(skill["level"] == "review" for skill in skills),
+            "guard": guard,
+            "invitation": invitation if status in ("offered", "done", "postponed") else None,
+            "invitation_status": status,
+            "engagement": e,
+            "expired_share": a,
             "n_correct": sum(event["correct"] for event in events),
             "n_interactions": len(events),
             "last_interaction_at": events[-1]["end_time"],
@@ -275,23 +487,28 @@ class Service:
 
 
 def create_app(
-    model_dir: str | Path | None = None, problems_csv: str | Path | None = None
+    model_dir: str | Path | None = None,
+    problems_csv: str | Path | None = None,
+    db_path: str | Path | None = None,
 ) -> FastAPI:
     """Build the app.
 
     The model directory defaults to ``NEURORETAIN_MODEL_DIR`` or v1; the practice bank to
-    ``NEURORETAIN_PROBLEMS_CSV`` or the raw problems file.
+    ``NEURORETAIN_PROBLEMS_CSV`` or the raw problems file; the event log to ``NEURORETAIN_DB`` or
+    ``data/demo.sqlite``.
     """
     default = os.environ.get("NEURORETAIN_MODEL_DIR", config.MODELS_DIR / "neuroretain-v1")
     model_dir = Path(model_dir or default)
     default = os.environ.get("NEURORETAIN_PROBLEMS_CSV", config.RAW_DIR / "Problems.csv")
     problems_csv = Path(problems_csv or default)
+    db_path = Path(db_path or os.environ.get("NEURORETAIN_DB", config.DEMO_DB))
     state: dict = {}
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI):
-        state["service"] = Service(model_dir, problems_csv)
+    async def lifespan(app: FastAPI):
+        state["service"] = app.state.service = Service(model_dir, problems_csv, db_path)
         yield
+        state["service"].db.close()
 
     app = FastAPI(title="neuroretain", version="1.0.0", description=DESCRIPTION, lifespan=lifespan)
 
@@ -299,8 +516,9 @@ def create_app(
 
     def local_only(svc: Loaded, request: Request) -> Service:
         # Teks soal terikat perjanjian data: hanya untuk peramban di mesin yang sama.
+        # Tulisan juga: API tanpa autentikasi, jadi hanya mesin yang sama yang boleh mengubah.
         if request.client is None or request.client.host not in LOCAL_HOSTS:
-            detail = "Soal latihan hanya dilayani untuk peramban di mesin yang sama."
+            detail = "Hanya dilayani untuk peramban di mesin yang sama."
             raise HTTPException(403, detail=detail)
         return svc
 
@@ -340,7 +558,40 @@ def create_app(
             if skill["level"] == "review"
         ]
         items.sort(key=lambda item: item["skill"]["mastery"])
-        return {"rule": {"below": below, "min_practice": config.MIN_PRACTICE}, "items": items}
+        rule = {
+            "below": below,
+            "min_practice": config.MIN_PRACTICE,
+            "escalate_share": config.ESCALATE_SHARE,
+        }
+        with svc.lock:
+            decisions, on = list(svc.decisions.values()), svc.invitations_on
+        return {"rule": rule, "items": items, "decisions": decisions, "invitations": on}
+
+    @app.post("/v1/decisions", summary="Catat keputusan guru atas satu skill")
+    def decide(svc: Local, body: DecisionIn) -> Decision:
+        if body.skill_id not in svc.title:
+            raise HTTPException(404, detail=f"Skill {body.skill_id} tidak ada.")
+        svc.record("decision", None, body.model_dump())
+        return svc.decisions[body.skill_id]
+
+    @app.put("/v1/settings", summary="Tombol henti ajakan otomatis")
+    def settings(svc: Local, body: Settings) -> Settings:
+        svc.record("setting", None, body.model_dump())
+        return body
+
+    @app.post("/v1/students/{student_id}/invitation", summary="Tunda ajakan atau mulai lagi")
+    def invitation(svc: Local, student_id: str, body: InvitationAction) -> StudentDetail:
+        svc.events(student_id)
+        with svc.lock:
+            if body.action == "resume":
+                if svc.guard[student_id] == "hold":
+                    svc.record("resume", student_id, {})
+            else:
+                offer = svc.current_offer(student_id, svc.clock())
+                if offer is None or offer["status"] != "offered":
+                    raise HTTPException(409, detail="Tidak ada ajakan terbuka untuk ditunda.")
+                svc.record("postpone", student_id, {"offer_id": offer["id"]})
+        return svc.student(student_id)
 
     @app.get("/v1/students/{student_id}/practice", summary="Sajikan satu soal latihan sebuah skill")
     def practice_item(svc: Local, student_id: str, skill_id: int) -> PracticeItem:
@@ -351,12 +602,13 @@ def create_app(
         fresh = [problem_id for problem_id in pool if problem_id not in answered]
         item = svc.practice[random.choice(fresh or pool)]
         with svc.lock:
-            svc.active[student_id] = {"problem_id": item["problem_id"], "result": None}
+            served = {"problem_id": item["problem_id"], "result": None, "served_at": svc.clock()}
+            svc.active[student_id] = served
         return item | {"repeated": not fresh, "attribution": ATTRIBUTION}
 
     @app.post("/v1/students/{student_id}/practice", summary="Nilai jawaban atas soal aktif")
     def practice_answer(svc: Local, student_id: str, body: PracticeAnswer) -> PracticeResult:
-        events = svc.events(student_id)
+        svc.events(student_id)
         with svc.lock:
             active = svc.active.get(student_id)
             if active is None or active["problem_id"] != body.problem_id:
@@ -368,20 +620,24 @@ def create_app(
                     detail = f"Soal ini punya {len(item['options'])} opsi."
                     raise HTTPException(422, detail=detail)
                 correct = body.selected_option == item["answer"]
-                events.append(
-                    {
-                        "problem_id": body.problem_id,
-                        "skill_ids": item["skill_ids"],
-                        "correct": correct,
-                        "end_time": time.time(),
-                        "hint_count": 0,
-                        "saw_answer": False,
-                    }
-                )
+                seconds = svc.clock() - active["served_at"]
+                rapid = rules.is_rapid(seconds)
+                data = {
+                    "problem_id": body.problem_id,
+                    "skill_ids": item["skill_ids"],
+                    "correct": correct,
+                    "served_at": active["served_at"],
+                    "seconds": seconds,
+                    "rapid": rapid,
+                    "model": svc.model_sha,
+                }
+                svc.record("answer", student_id, data)
                 active["result"] = {
                     "correct": correct,
                     "selected_option": body.selected_option,
                     "correct_option": item["answer"],
+                    "seconds": seconds,
+                    "rapid": rapid,
                 }
             return active["result"]
 
