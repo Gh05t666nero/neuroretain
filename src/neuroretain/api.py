@@ -3,11 +3,12 @@
 Jalankan dengan ``uv run fastapi dev src/neuroretain/api.py``; kontraknya ada di ``/docs``.
 """
 
+import mimetypes
 import os
 import random
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime
 from functools import lru_cache
@@ -23,6 +24,7 @@ from neuroretain.demo import build_class
 from neuroretain.inference import Predictor
 from neuroretain.practice import load_practice
 
+mimetypes.add_type("font/woff2", ".woff2")  # tidak dikenal di Windows; perlu untuk preload fon
 LOCAL_HOSTS = ("127.0.0.1", "::1", "testclient")  # "testclient" = klien uji Starlette
 HISTORY_SHOWN = 50
 ATTRIBUTION = (
@@ -33,12 +35,13 @@ DESCRIPTION = f"""
 Perkiraan penguasaan per skill matematika untuk satu kelas demo. Semua siswa dan riwayat
 jawabannya **sintetis** dan dibuat ulang tiap server dinyalakan.
 
-- `mastery` adalah peluang siswa menjawab benar pada percobaan pertama tanpa bantuan,
+- `mastery` adalah peluang siswa menjawab benar pada percobaan pertama tanpa bantuan saat ini,
   dirata-rata atas soal skill itu yang dikenal model. Angka ini banyak diwarnai performa umum
   terakhir siswa, jadi tampilkan bersama `n_practice`, `n_correct`, dan `last_practiced_at`.
 - `basis` menjelaskan asal angka: `practiced` (pernah dilatih), `prior_only` (belum pernah;
   hanya perkiraan awal), `unavailable` (`mastery` kosong: model tidak mengenal soal skill itu).
-- Horizon di atas {config.MAX_HORIZON_DAYS} hari ditolak karena tidak didukung data evaluasi.
+- `level` adalah status untuk ditampilkan: `review` (perlu diulang), `ok`, atau `insufficient`
+  (kurang dari {config.MIN_PRACTICE} jawaban, jadi perkiraannya belum dipakai untuk saran).
 - Soal latihan berisi teks soal asli dari dataset dan hanya dilayani untuk peramban di mesin
   yang sama; jangan disalin ke luar demo.
 - Galat berbentuk `{{"detail": ...}}`: kalimat, atau daftar letak kesalahan pada galat validasi.
@@ -48,8 +51,7 @@ LIMITATIONS = [
     "Indonesia; pemetaan ke elemen Fase D adalah asumsi.",
     "Perkiraan per skill banyak diwarnai performa umum terakhir siswa, jadi baca bersama jumlah "
     "latihan dan jumlah benar.",
-    f"Horizon di atas {config.MAX_HORIZON_DAYS} hari tidak didukung, dan tidak ada kurva pudar "
-    "per siswa.",
+    "Perkiraan berlaku untuk saat ini; model tidak mengukur kapan seorang siswa akan lupa.",
     "Perkiraan lemah untuk riwayat yang sangat pendek dan untuk soal baru.",
 ]
 
@@ -64,40 +66,26 @@ class ModelCard(BaseModel):
     target: str
     n_skills: int
     n_items: int
-    max_horizon_days: int
     metrics: dict[str, dict[str, float]] = Field(description="Metrik per bagian data uji.")
     limitations: list[str]
-
-
-class Estimate(BaseModel):
-    """Perkiraan pada satu horizon."""
-
-    horizon_days: int
-    mastery: float | None
 
 
 class Skill(BaseModel):
     """Perkiraan satu skill beserta fakta mentah yang harus ditampilkan bersamanya."""
 
     skill_id: int
+    title: str = Field(description="Nama skill; bernomor bila beberapa skill bernama sama.")
     node_code: str = Field(description="Kode standar CCSS.")
-    node_name: str
     elemen: str = Field(description="Elemen Fase D (pemetaan asumsi).")
     basis: Literal["practiced", "prior_only", "unavailable"]
     n_practice: int
     n_correct: int
     last_practiced_at: datetime | None
-    estimates: list[Estimate]
+    mastery: float | None = Field(description="Perkiraan peluang benar saat ini.")
+    level: Literal["review", "ok", "insufficient"] | None = Field(
+        description="Status skill yang pernah dilatih; kosong bila belum pernah dilatih."
+    )
     practice_items: int = Field(description="Jumlah soal latihan yang tersedia di server ini.")
-    review: bool = Field(description="Pernah dilatih dan perkiraan terakhirnya di bawah ambang.")
-
-
-class ElemenSummary(BaseModel):
-    """Rata-rata perkiraan sekarang atas skill yang pernah dilatih di satu elemen."""
-
-    elemen: str
-    mean_mastery: float | None
-    n_skills_practiced: int
 
 
 class StudentSummary(BaseModel):
@@ -105,9 +93,7 @@ class StudentSummary(BaseModel):
 
     student_id: str
     display_name: str
-    mean_mastery: float | None = Field(description="Atas skill yang pernah dilatih, sekarang.")
     n_review_skills: int
-    mastery_by_elemen: list[ElemenSummary]
 
 
 class Students(BaseModel):
@@ -132,7 +118,8 @@ class StudentDetail(StudentSummary):
     n_correct: int
     n_interactions: int
     last_interaction_at: datetime
-    review_below: float = Field(description="Ambang `review`; asumsi, bukan hasil validasi.")
+    review_below: float = Field(description="Ambang status `review`; asumsi, bukan validasi.")
+    min_practice: int = Field(description="Jawaban minimum sebelum perkiraan dipakai untuk saran.")
     skills: list[Skill]
     history: list[Answer] = Field(description=f"{HISTORY_SHOWN} jawaban terbaru, terbaru dulu.")
 
@@ -140,8 +127,8 @@ class StudentDetail(StudentSummary):
 class ReviewRule(BaseModel):
     """Aturan daftar ulang, untuk ditampilkan ke guru. Ambang bawaan asumsi, bukan validasi."""
 
-    horizon_days: int
     below: float
+    min_practice: int
 
 
 class ReviewItem(BaseModel):
@@ -184,9 +171,13 @@ class PracticeResult(BaseModel):
     correct_option: int
 
 
-def mean(values: list[float]) -> float | None:
-    """Return the average, or None for an empty list."""
-    return sum(values) / len(values) if values else None
+def level_of(skill: dict, below: float) -> str | None:
+    """Return the status of a practised skill, or None when it was never practised."""
+    if skill["basis"] != "practiced":
+        return None
+    if skill["n_practice"] < config.MIN_PRACTICE:
+        return "insufficient"
+    return "review" if skill["mastery"] < below else "ok"
 
 
 def display_name(student_id: str) -> str:
@@ -214,6 +205,14 @@ class Service:
         for item in self.practice.values():
             for skill in item["skill_ids"]:
                 self.pool[skill].append(item["problem_id"])
+        names = Counter((s["node_code"], s["node_name"]) for s in self.predictor.skills)
+        seen: Counter = Counter()
+        self.title = {}  # skill_id -> nama; skill kembar (kode dan nama sama) diberi nomor
+        for s in self.predictor.skills:
+            key = (s["node_code"], s["node_name"])
+            seen[key] += 1
+            number = f", bagian {seen[key]}" if names[key] > 1 else ""
+            self.title[s["skill_id"]] = s["node_name"] + number
         self.now = time.time()
         prefer = frozenset(self.predictor.skill_index[skill] for skill in self.pool)
         self.students = {  # student_id -> jawaban berurut waktu; kelas hanya memakai soal dikenal
@@ -230,8 +229,11 @@ class Service:
             raise HTTPException(404, detail=f"Siswa '{student_id}' tidak ada.")
         return self.students[student_id]
 
-    def _estimates(self, student_id: str, n_events: int, horizons: tuple[int, ...]) -> list[dict]:
-        """Estimate every skill from a student's first ``n_events`` answers (cached on them)."""
+    def _estimates(self, student_id: str, n_events: int) -> list[dict]:
+        """Estimate every skill from a student's first ``n_events`` answers (cached on them).
+
+        The estimate is as of start-up or the student's last answer, whichever is later.
+        """
         events = self.students[student_id][:n_events]
         correct, practiced_at = defaultdict(int), {}
         for event in events:
@@ -239,53 +241,34 @@ class Service:
                 correct[skill] += event["correct"]
                 practiced_at[skill] = event["end_time"]
         as_of = max(self.now, events[-1]["end_time"])
-        skills = self.predictor.predict_mastery(events, horizons, as_of)
+        skills = self.predictor.predict_mastery(events, (0,), as_of)
         for skill in skills:
-            mastery = [skill["mastery"][str(h)] for h in horizons]
+            skill["mastery"] = skill["mastery"]["0"]
             practiced = "practiced" if skill["n_practice"] else "prior_only"
-            skill["basis"] = "unavailable" if mastery[0] is None else practiced
+            skill["basis"] = "unavailable" if skill["mastery"] is None else practiced
+            skill["title"] = self.title[skill["skill_id"]]
             skill["n_correct"] = correct[skill["skill_id"]]
             skill["last_practiced_at"] = practiced_at.get(skill["skill_id"])
             skill["practice_items"] = len(self.pool.get(skill["skill_id"], ()))
-            skill["estimates"] = [
-                {"horizon_days": h, "mastery": m} for h, m in zip(horizons, mastery, strict=True)
-            ]
         return skills
 
-    def skills(
-        self, student_id: str, horizons=config.HORIZONS_DAYS, below=config.REVIEW_BELOW
-    ) -> list[dict]:
-        """Estimate a student's skills and flag those the review rule catches.
-
-        The estimate is as of start-up or the student's last answer, whichever is later. The
-        rule: practiced, and the estimate at the last horizon is under ``below``.
-        """
-        skills = self.estimates(student_id, len(self.events(student_id)), horizons)
-        return [
-            k | {"review": k["basis"] == "practiced" and k["estimates"][-1]["mastery"] < below}
-            for k in skills
-        ]
+    def skills(self, student_id: str, below: float = config.REVIEW_BELOW) -> list[dict]:
+        """Estimate a student's skills and give each practised one its status."""
+        skills = self.estimates(student_id, len(self.events(student_id)))
+        return [skill | {"level": level_of(skill, below)} for skill in skills]
 
     def student(self, student_id: str) -> dict:
         """Build everything shown about a demo student, using the default review rule."""
         events, skills = self.events(student_id), self.skills(student_id)
-        now = defaultdict(list)  # elemen -> perkiraan sekarang tiap skill yang pernah dilatih
-        for skill in skills:
-            if skill["basis"] == "practiced":
-                now[skill["elemen"]].append(skill["estimates"][0]["mastery"])
         return {
             "student_id": student_id,
             "display_name": display_name(student_id),
-            "mean_mastery": mean(sum(now.values(), [])),
-            "n_review_skills": sum(skill["review"] for skill in skills),
-            "mastery_by_elemen": [
-                {"elemen": e, "mean_mastery": mean(now[e]), "n_skills_practiced": len(now[e])}
-                for e in sorted({skill["elemen"] for skill in skills})
-            ],
+            "n_review_skills": sum(skill["level"] == "review" for skill in skills),
             "n_correct": sum(event["correct"] for event in events),
             "n_interactions": len(events),
             "last_interaction_at": events[-1]["end_time"],
             "review_below": config.REVIEW_BELOW,
+            "min_practice": config.MIN_PRACTICE,
             "skills": skills,
             "history": events[: -HISTORY_SHOWN - 1 : -1],
         }
@@ -334,12 +317,11 @@ def create_app(
             "target": "Peluang benar pada percobaan pertama tanpa bantuan",
             "n_skills": svc.predictor.n_skills,
             "n_items": len(manifest["items"]),
-            "max_horizon_days": config.MAX_HORIZON_DAYS,
             "metrics": {name: values for name, values in splits.items() if name != "val"},
             "limitations": LIMITATIONS,
         }
 
-    @app.get("/v1/students", summary="Daftar siswa dengan ringkasan per elemen")
+    @app.get("/v1/students", summary="Daftar siswa dan jumlah skill yang perlu diulang")
     def students(svc: Loaded) -> Students:
         return {"items": [svc.student(student_id) for student_id in svc.students]}
 
@@ -349,19 +331,16 @@ def create_app(
 
     @app.get("/v1/review", summary="Siapa perlu mengulang apa")
     def review(
-        svc: Loaded,
-        horizon_days: Annotated[int, Query(ge=0, le=config.MAX_HORIZON_DAYS)] = 7,
-        below: Annotated[float, Query(gt=0, le=1)] = config.REVIEW_BELOW,
+        svc: Loaded, below: Annotated[float, Query(gt=0, le=1)] = config.REVIEW_BELOW
     ) -> Review:
-        horizons = (0, horizon_days) if horizon_days else (0,)
         items = [
             {"student_id": student_id, "display_name": display_name(student_id), "skill": skill}
             for student_id in svc.students
-            for skill in svc.skills(student_id, horizons, below)
-            if skill["review"]
+            for skill in svc.skills(student_id, below)
+            if skill["level"] == "review"
         ]
-        items.sort(key=lambda item: item["skill"]["estimates"][-1]["mastery"])
-        return {"rule": {"horizon_days": horizon_days, "below": below}, "items": items}
+        items.sort(key=lambda item: item["skill"]["mastery"])
+        return {"rule": {"below": below, "min_practice": config.MIN_PRACTICE}, "items": items}
 
     @app.get("/v1/students/{student_id}/practice", summary="Sajikan satu soal latihan sebuah skill")
     def practice_item(svc: Local, student_id: str, skill_id: int) -> PracticeItem:
@@ -405,6 +384,13 @@ def create_app(
                     "correct_option": item["answer"],
                 }
             return active["result"]
+
+    @app.middleware("http")
+    async def revalidate(request: Request, call_next):
+        # Peramban selalu memeriksa ulang: demo yang diperbarui tidak tampil dengan berkas lama.
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
     # Demo web: berkas statis; dipasang terakhir supaya tidak menutupi rute API.
     app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True), name="web")

@@ -59,7 +59,7 @@ Hasilnya satu entri per skill: pengenal skill, elemen Fase D, jumlah latihan, ha
 Tiga hal yang perlu diketahui perancang antarmuka (notebook bagian 4.3 dan 5):
 
 1. Perkiraan per skill banyak dipengaruhi performa umum terakhir siswa. Tampilkan bersama jumlah latihan, jumlah benar, dan kapan terakhir dilatih.
-2. Horizon di atas 14 hari tidak didukung, dan tidak ada kurva pudar per siswa.
+2. Tidak ada kurva pudar per siswa: perkiraan untuk beberapa hari ke depan hampir sama dengan perkiraan saat ini, jadi demo web hanya menampilkan yang saat ini.
 3. Skill tanpa soal yang dikenal data latih mengembalikan `None`; skill yang belum pernah dilatih hanya punya perkiraan awal.
 
 ## API dan demo web
@@ -74,23 +74,29 @@ Demo ada di `http://127.0.0.1:8000/` dan dokumentasi interaktif di `/docs`. Serv
 | Endpoint | Guna |
 |---|---|
 | `GET /v1/model` | Kartu model: metrik uji, keterbatasan |
-| `GET /v1/students` | Daftar siswa dengan ringkasan per elemen Fase D |
-| `GET /v1/students/{student_id}` | Satu siswa: semua skill, tanda perlu diulang, 50 jawaban terbaru |
-| `GET /v1/review?horizon_days=&below=` | Siapa perlu mengulang apa, dengan horizon (0–14 hari) dan ambang pilihan guru |
+| `GET /v1/students` | Daftar siswa dan jumlah skill yang perlu diulang |
+| `GET /v1/students/{student_id}` | Satu siswa: semua skill dengan perkiraan dan statusnya, 50 jawaban terbaru |
+| `GET /v1/review?below=` | Siapa perlu mengulang apa: pasangan siswa–skill berstatus perlu diulang |
 | `GET /v1/students/{student_id}/practice?skill_id=` | Satu soal latihan pilihan ganda tanpa kuncinya |
 | `POST /v1/students/{student_id}/practice` | Menilai jawaban di server dan mencatatnya; kiriman ulang mengembalikan hasil pertama |
 
-| Peran | Alur di demo |
+Tiap skill yang pernah dilatih punya satu status: **perlu diulang** (perkiraan di bawah 0,5), **cukup**, atau **data belum cukup** (kurang dari tiga jawaban, sehingga perkiraannya belum dipakai untuk saran). Ambang 0,5 adalah asumsi, bukan hasil validasi.
+
+Demo dibuka dengan memilih peran satu kali, dan tiap layar menjawab satu pertanyaan:
+
+| Peran | Layar |
 |---|---|
-| Guru | **Kelas**: perkiraan rata-rata kelas, lima skill yang paling banyak perlu diulang, peta siswa × elemen Fase D, rincian per siswa. **Perlu diulang**: pasangan siswa–skill di bawah ambang |
-| Siswa | Pilih nama samaran, lihat skill yang disarankan diulang, berlatih, lalu lihat perkiraan sebelum dan sesudahnya |
-| Dosen | **Model**: metrik uji, cara membaca angka, keterbatasan |
+| Guru | **Perlu diulang**: skill yang perlu diulang oleh tiga siswa atau lebih, dari yang paling banyak; tiap skill bisa dibuka untuk melihat siswanya. **Siswa**: daftar siswa yang bisa dicari, lalu satu siswa dengan skill yang perlu diulang, skill lain, dan jawaban terbarunya |
+| Siswa | Pilih nama samaran, lihat satu latihan berikutnya beserta alasannya, kerjakan soal, lalu lihat perubahan perkiraannya |
+| Dosen | **Tentang model** (tautan di kaki halaman): metrik uji dan keterbatasan |
+
+Rancangan antarmukanya mengikuti pedoman resmi Material Design 3, WCAG 2.2 dan WAI-ARIA APG, GOV.UK Design System, serta Nielsen Norman Group: satu kolom baca, satu hal utama per layar, rincian dibuka atas permintaan, status selalu berupa kata dan ikon (warna hanya penguat), dan persentase hanya tampil untuk guru sebagai keterangan.
 
 - Kelas, siswa, dan riwayat adalah **data sintetis** yang dibuat ulang tiap server dinyalakan (`src/neuroretain/demo.py`). Tanpa login dan tanpa penyimpanan.
-- Ambang "perlu diulang" bawaan (0,5) adalah asumsi yang bisa diubah di layar, bukan hasil validasi.
 - **Soal latihan memakai teks soal asli dataset.** Teks itu dibaca dari `data/raw/` saat server menyala dan hanya dikirim ke peramban di mesin yang sama (403 untuk yang lain); tidak masuk git, kontrak API, log, atau pengujian. Menayangkan layar latihan kepada orang di luar kelompok berarti teks soal keluar dari lingkup itu dan perlu keputusan kelompok. Untuk demo tanpa teks asli, arahkan `NEURORETAIN_PROBLEMS_CSV` ke berkas soal buatan sendiri dengan kolom yang sama. Tanpa berkas soal, layar lain tetap jalan.
 - API hanya untuk localhost dan tanpa autentikasi.
-- Tampilan memakai [Material Web](https://github.com/material-components/material-web) 2.5.0 dengan templat Lit, tanpa langkah build. `web/vendor/` adalah hasil bangun; membuat ulang: `cd tools/web-vendor && npm install --ignore-scripts && npm run build`.
+- Tanpa langkah build: templat Lit di atas token warna Material Design 3. Tombol, ikon, dan indikator proses memakai [Material Web](https://github.com/material-components/material-web) 2.5.0; daftar, opsi jawaban, dan bagian yang bisa dibuka memakai elemen HTML asli supaya terbaca benar oleh pembaca layar. `web/vendor/` adalah hasil bangun; membuat ulang: `cd tools/web-vendor && npm install --ignore-scripts && npm run build`.
+- Tampilan mengikuti tema terang atau gelap perangkat, dan server meminta peramban selalu memeriksa ulang berkasnya supaya demo yang diperbarui tidak tampil dengan berkas lama.
 - Setelah mengubah endpoint, perbarui kontraknya: `uv run python -X utf8 -m neuroretain.api > docs/api/openapi.json`.
 
 ## Menjalankan ulang

@@ -8,12 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from neuroretain import config
-from neuroretain.api import create_app
+from neuroretain.api import create_app, level_of
 from neuroretain.inference import Predictor
 from neuroretain.practice import load_practice
 
 SPLITS = {"val": {"auc": 0.7}, "test": {"auc": 0.8, "n": 10.0}, "test_future": {"auc": 0.6}}
-SUMMARY = {"student_id", "display_name", "mean_mastery", "n_review_skills", "mastery_by_elemen"}
+SUMMARY = {"student_id", "display_name", "n_review_skills"}
 COLUMNS = ["problem_id", "Problem Part", "Problem Type", "Problem Body"]
 COLUMNS += ["Multiple Choice Options", "Multiple Choice Answers"]
 
@@ -79,28 +79,31 @@ def test_model_card(client, model_dir):
     assert card.pop("created_at").endswith("Z") and len(card.pop("sha256")) == 64 and card["target"]
     predictor = Predictor(model_dir)
     sizes = {"n_skills": predictor.n_skills, "n_items": len(predictor.items)}
-    named = {"name": "neuroretain-test", "max_horizon_days": config.MAX_HORIZON_DAYS}
-    assert card == sizes | named | {"target": card["target"]}
+    assert card == sizes | {"name": "neuroretain-test", "target": card["target"]}
 
 
 def test_roster_and_student_detail(client, model_dir):
     roster = client.get("/v1/students").json()["items"]
     assert len(roster) == config.DEMO_STUDENTS
     assert [s["display_name"] for s in roster] == [f"Siswa {n:02d}" for n in range(1, 31)]
-    assert all(0 < s["mean_mastery"] < 1 for s in roster)
     details = [student(client, s["student_id"]) for s in roster]
     for summary, detail in zip(roster, details, strict=True):
         assert set(summary) == SUMMARY and all(detail[key] == summary[key] for key in SUMMARY)
         assert detail["review_below"] == config.REVIEW_BELOW
         skills = detail["skills"]
         assert len(skills) == Predictor(model_dir).n_skills
+        assert len({(skill["title"], skill["node_code"]) for skill in skills}) == len(skills)
         for skill in skills:
-            assert [e["horizon_days"] for e in skill["estimates"]] == list(config.HORIZONS_DAYS)
-            last = skill["estimates"][-1]["mastery"]
-            assert (last is None) == (skill["basis"] == "unavailable")
+            assert (skill["mastery"] is None) == (skill["basis"] == "unavailable")
             assert (skill["n_practice"] > 0) == (skill["basis"] == "practiced")
-            assert skill["review"] == (skill["basis"] == "practiced" and last < config.REVIEW_BELOW)
-        assert detail["n_review_skills"] == sum(skill["review"] for skill in skills)
+            if skill["basis"] != "practiced":
+                assert skill["level"] is None
+            elif skill["n_practice"] < config.MIN_PRACTICE:  # terlalu sedikit untuk saran
+                assert skill["level"] == "insufficient"
+            else:
+                below = skill["mastery"] < config.REVIEW_BELOW
+                assert skill["level"] == ("review" if below else "ok")
+        assert detail["n_review_skills"] == sum(skill["level"] == "review" for skill in skills)
         history = detail["history"]
         assert len(history) == min(50, detail["n_interactions"])
         assert set(history[0]) == {"correct", "problem_id", "skill_ids", "hint_count", "end_time"}
@@ -108,28 +111,35 @@ def test_roster_and_student_detail(client, model_dir):
         assert times == sorted(times, reverse=True)
         assert times[0] == datetime.fromisoformat(detail["last_interaction_at"])
     assert {skill["basis"] for skill in details[0]["skills"]} >= {"practiced", "unavailable"}
+    levels = {skill["level"] for detail in details for skill in detail["skills"]}
+    assert levels & {"review", "ok"}
     assert any(detail["n_interactions"] > 50 for detail in details)
     missing = client.get("/v1/students/stu_999")
     assert missing.status_code == 404 and "stu_999" in missing.json()["detail"]
 
 
+def test_level_needs_enough_answers():
+    skill = {"basis": "practiced", "n_practice": config.MIN_PRACTICE - 1, "mastery": 0.1}
+    assert level_of(skill, 0.5) == "insufficient"  # perkiraan rendah, tetapi baru sedikit jawaban
+    assert level_of(skill | {"n_practice": config.MIN_PRACTICE}, 0.5) == "review"
+    assert level_of(skill | {"n_practice": 9, "mastery": 0.5}, 0.5) == "ok"
+    assert level_of(skill | {"basis": "prior_only"}, 0.5) is None
+
+
 def test_review_rule_and_order(client):
-    answer = client.get("/v1/review", params={"horizon_days": 3, "below": 0.99}).json()
-    assert answer["rule"] == {"horizon_days": 3, "below": 0.99}
-    estimates = [item["skill"]["estimates"] for item in answer["items"]]
-    assert all([e["horizon_days"] for e in pair] == [0, 3] for pair in estimates)
-    last = [pair[-1]["mastery"] for pair in estimates]
-    assert last and last == sorted(last) and last[-1] < 0.99
-    assert all(item["skill"]["basis"] == "practiced" for item in answer["items"])
+    answer = client.get("/v1/review", params={"below": 0.99}).json()
+    assert answer["rule"] == {"below": 0.99, "min_practice": config.MIN_PRACTICE}
+    skills = [item["skill"] for item in answer["items"]]
+    estimates = [skill["mastery"] for skill in skills]
+    assert estimates and estimates == sorted(estimates) and estimates[-1] < 0.99
+    assert all(skill["level"] == "review" for skill in skills)
+    assert all(skill["n_practice"] >= config.MIN_PRACTICE for skill in skills)
     assert answer["items"][0]["display_name"].startswith("Siswa ")
 
-    now = client.get("/v1/review", params={"horizon_days": 0, "below": 0.99}).json()["items"]
-    assert now and all(len(item["skill"]["estimates"]) == 1 for item in now)
     default = client.get("/v1/review").json()
-    assert default["rule"] == {"horizon_days": 7, "below": config.REVIEW_BELOW}
+    assert default["rule"]["below"] == config.REVIEW_BELOW
     roster = client.get("/v1/students").json()["items"]
     assert len(default["items"]) == sum(s["n_review_skills"] for s in roster)
-    assert client.get("/v1/review", params={"horizon_days": 15}).status_code == 422
     assert client.get("/v1/review", params={"below": 0}).status_code == 422
 
 
@@ -175,7 +185,7 @@ def test_practice_serves_grades_and_records_once(client, bank):
     assert send(bank["a"], 1).json() == wrong.json()  # kiriman ulang: hasil pertama
     recorded, after = state()
     assert recorded == n + 1 and after["n_practice"] == before["n_practice"] + 1
-    assert after["estimates"] != before["estimates"]
+    assert after["mastery"] != before["mastery"]
     newest = student(client)["history"][0]
     assert (newest["problem_id"], newest["correct"], newest["hint_count"]) == (bank["a"], False, 0)
 

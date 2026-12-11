@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "neuroretain",
-  "description": "\nPerkiraan penguasaan per skill matematika untuk satu kelas demo. Semua siswa dan riwayat\njawabannya **sintetis** dan dibuat ulang tiap server dinyalakan.\n\n- `mastery` adalah peluang siswa menjawab benar pada percobaan pertama tanpa bantuan,\n  dirata-rata atas soal skill itu yang dikenal model. Angka ini banyak diwarnai performa umum\n  terakhir siswa, jadi tampilkan bersama `n_practice`, `n_correct`, dan `last_practiced_at`.\n- `basis` menjelaskan asal angka: `practiced` (pernah dilatih), `prior_only` (belum pernah;\n  hanya perkiraan awal), `unavailable` (`mastery` kosong: model tidak mengenal soal skill itu).\n- Horizon di atas 14 hari ditolak karena tidak didukung data evaluasi.\n- Soal latihan berisi teks soal asli dari dataset dan hanya dilayani untuk peramban di mesin\n  yang sama; jangan disalin ke luar demo.\n- Galat berbentuk `{\"detail\": ...}`: kalimat, atau daftar letak kesalahan pada galat validasi.\n",
+  "description": "\nPerkiraan penguasaan per skill matematika untuk satu kelas demo. Semua siswa dan riwayat\njawabannya **sintetis** dan dibuat ulang tiap server dinyalakan.\n\n- `mastery` adalah peluang siswa menjawab benar pada percobaan pertama tanpa bantuan saat ini,\n  dirata-rata atas soal skill itu yang dikenal model. Angka ini banyak diwarnai performa umum\n  terakhir siswa, jadi tampilkan bersama `n_practice`, `n_correct`, dan `last_practiced_at`.\n- `basis` menjelaskan asal angka: `practiced` (pernah dilatih), `prior_only` (belum pernah;\n  hanya perkiraan awal), `unavailable` (`mastery` kosong: model tidak mengenal soal skill itu).\n- `level` adalah status untuk ditampilkan: `review` (perlu diulang), `ok`, atau `insufficient`\n  (kurang dari 3 jawaban, jadi perkiraannya belum dipakai untuk saran).\n- Soal latihan berisi teks soal asli dari dataset dan hanya dilayani untuk peramban di mesin\n  yang sama; jangan disalin ke luar demo.\n- Galat berbentuk `{\"detail\": ...}`: kalimat, atau daftar letak kesalahan pada galat validasi.\n",
   "version": "1.0.0"
  },
  "paths": {
@@ -26,7 +26,7 @@
   },
   "/v1/students": {
    "get": {
-    "summary": "Daftar siswa dengan ringkasan per elemen",
+    "summary": "Daftar siswa dan jumlah skill yang perlu diulang",
     "operationId": "students_v1_students_get",
     "responses": {
      "200": {
@@ -86,18 +86,6 @@
     "summary": "Siapa perlu mengulang apa",
     "operationId": "review_v1_review_get",
     "parameters": [
-     {
-      "name": "horizon_days",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "type": "integer",
-       "maximum": 14,
-       "minimum": 0,
-       "default": 7,
-       "title": "Horizon Days"
-      }
-     },
      {
       "name": "below",
       "in": "query",
@@ -271,63 +259,6 @@
     "title": "Answer",
     "description": "Satu jawaban di riwayat."
    },
-   "ElemenSummary": {
-    "properties": {
-     "elemen": {
-      "type": "string",
-      "title": "Elemen"
-     },
-     "mean_mastery": {
-      "anyOf": [
-       {
-        "type": "number"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Mean Mastery"
-     },
-     "n_skills_practiced": {
-      "type": "integer",
-      "title": "N Skills Practiced"
-     }
-    },
-    "type": "object",
-    "required": [
-     "elemen",
-     "mean_mastery",
-     "n_skills_practiced"
-    ],
-    "title": "ElemenSummary",
-    "description": "Rata-rata perkiraan sekarang atas skill yang pernah dilatih di satu elemen."
-   },
-   "Estimate": {
-    "properties": {
-     "horizon_days": {
-      "type": "integer",
-      "title": "Horizon Days"
-     },
-     "mastery": {
-      "anyOf": [
-       {
-        "type": "number"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Mastery"
-     }
-    },
-    "type": "object",
-    "required": [
-     "horizon_days",
-     "mastery"
-    ],
-    "title": "Estimate",
-    "description": "Perkiraan pada satu horizon."
-   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -368,10 +299,6 @@
       "type": "integer",
       "title": "N Items"
      },
-     "max_horizon_days": {
-      "type": "integer",
-      "title": "Max Horizon Days"
-     },
      "metrics": {
       "additionalProperties": {
        "additionalProperties": {
@@ -399,7 +326,6 @@
      "target",
      "n_skills",
      "n_items",
-     "max_horizon_days",
      "metrics",
      "limitations"
     ],
@@ -536,19 +462,19 @@
    },
    "ReviewRule": {
     "properties": {
-     "horizon_days": {
-      "type": "integer",
-      "title": "Horizon Days"
-     },
      "below": {
       "type": "number",
       "title": "Below"
+     },
+     "min_practice": {
+      "type": "integer",
+      "title": "Min Practice"
      }
     },
     "type": "object",
     "required": [
-     "horizon_days",
-     "below"
+     "below",
+     "min_practice"
     ],
     "title": "ReviewRule",
     "description": "Aturan daftar ulang, untuk ditampilkan ke guru. Ambang bawaan asumsi, bukan validasi."
@@ -559,14 +485,15 @@
       "type": "integer",
       "title": "Skill Id"
      },
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "description": "Nama skill; bernomor bila beberapa skill bernama sama."
+     },
      "node_code": {
       "type": "string",
       "title": "Node Code",
       "description": "Kode standar CCSS."
-     },
-     "node_name": {
-      "type": "string",
-      "title": "Node Name"
      },
      "elemen": {
       "type": "string",
@@ -602,37 +529,54 @@
       ],
       "title": "Last Practiced At"
      },
-     "estimates": {
-      "items": {
-       "$ref": "#/components/schemas/Estimate"
-      },
-      "type": "array",
-      "title": "Estimates"
+     "mastery": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mastery",
+      "description": "Perkiraan peluang benar saat ini."
+     },
+     "level": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "review",
+         "ok",
+         "insufficient"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Level",
+      "description": "Status skill yang pernah dilatih; kosong bila belum pernah dilatih."
      },
      "practice_items": {
       "type": "integer",
       "title": "Practice Items",
       "description": "Jumlah soal latihan yang tersedia di server ini."
-     },
-     "review": {
-      "type": "boolean",
-      "title": "Review",
-      "description": "Pernah dilatih dan perkiraan terakhirnya di bawah ambang."
      }
     },
     "type": "object",
     "required": [
      "skill_id",
+     "title",
      "node_code",
-     "node_name",
      "elemen",
      "basis",
      "n_practice",
      "n_correct",
      "last_practiced_at",
-     "estimates",
-     "practice_items",
-     "review"
+     "mastery",
+     "level",
+     "practice_items"
     ],
     "title": "Skill",
     "description": "Perkiraan satu skill beserta fakta mentah yang harus ditampilkan bersamanya."
@@ -647,28 +591,9 @@
       "type": "string",
       "title": "Display Name"
      },
-     "mean_mastery": {
-      "anyOf": [
-       {
-        "type": "number"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Mean Mastery",
-      "description": "Atas skill yang pernah dilatih, sekarang."
-     },
      "n_review_skills": {
       "type": "integer",
       "title": "N Review Skills"
-     },
-     "mastery_by_elemen": {
-      "items": {
-       "$ref": "#/components/schemas/ElemenSummary"
-      },
-      "type": "array",
-      "title": "Mastery By Elemen"
      },
      "n_correct": {
       "type": "integer",
@@ -686,7 +611,12 @@
      "review_below": {
       "type": "number",
       "title": "Review Below",
-      "description": "Ambang `review`; asumsi, bukan hasil validasi."
+      "description": "Ambang status `review`; asumsi, bukan validasi."
+     },
+     "min_practice": {
+      "type": "integer",
+      "title": "Min Practice",
+      "description": "Jawaban minimum sebelum perkiraan dipakai untuk saran."
      },
      "skills": {
       "items": {
@@ -708,13 +638,12 @@
     "required": [
      "student_id",
      "display_name",
-     "mean_mastery",
      "n_review_skills",
-     "mastery_by_elemen",
      "n_correct",
      "n_interactions",
      "last_interaction_at",
      "review_below",
+     "min_practice",
      "skills",
      "history"
     ],
@@ -731,37 +660,16 @@
       "type": "string",
       "title": "Display Name"
      },
-     "mean_mastery": {
-      "anyOf": [
-       {
-        "type": "number"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Mean Mastery",
-      "description": "Atas skill yang pernah dilatih, sekarang."
-     },
      "n_review_skills": {
       "type": "integer",
       "title": "N Review Skills"
-     },
-     "mastery_by_elemen": {
-      "items": {
-       "$ref": "#/components/schemas/ElemenSummary"
-      },
-      "type": "array",
-      "title": "Mastery By Elemen"
      }
     },
     "type": "object",
     "required": [
      "student_id",
      "display_name",
-     "mean_mastery",
-     "n_review_skills",
-     "mastery_by_elemen"
+     "n_review_skills"
     ],
     "title": "StudentSummary",
     "description": "Ringkasan satu siswa demo."

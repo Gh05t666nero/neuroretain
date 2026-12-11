@@ -1,28 +1,38 @@
-/* Demo web neuroretain: Material Design 3 (Material Web) dengan templat Lit, tanpa langkah build. */
+/* Demo web neuroretain: templat Lit di atas token Material Design 3, tanpa langkah build.
+   Tiap layar menjawab satu pertanyaan; rincian dibuka atas permintaan. */
 (() => {
   'use strict';
   const { html, nothing, render, unsafeHTML, unsafeSVG, icons } = window.M3;
-  /* Daftar siswa diurutkan di peramban: [pembanding, label]. */
-  const SORTS = [[(a, b) => a.mean_mastery - b.mean_mastery, 'Perkiraan terendah'], [(a, b) => b.n_review_skills - a.n_review_skills, 'Terbanyak diulang'],
-    [(a, b) => a.display_name.localeCompare(b.display_name), 'Nama']];
-  const TITLES = { 403: 'Hanya untuk mesin ini', 404: 'Tidak ditemukan', 409: 'Soal sudah berganti', 422: 'Permintaan tidak valid' };
-  const SPLITS = [['test', 'Siswa baru, masa yang sama'], ['test_future', 'Siswa baru, periode tak terlihat']];
-  const METRICS = [['auc', 'ROC AUC'], ['accuracy', 'Akurasi'], ['majority_accuracy', 'Akurasi bila selalu menebak benar'],
-    ['macro_f1', 'Macro-F1'], ['log_loss', 'Log loss'], ['brier', 'Skor Brier'], ['ece', 'Galat kalibrasi (ECE)'], ['n', 'Jumlah jawaban']];
-  const NAV = [['kelas', 'Kelas', 'groups'], ['ulang', 'Perlu diulang', 'replay'], ['siswa', 'Siswa', 'school'], ['model', 'Model', 'info']];
-  const HEAT_STEPS = ['0–19%', '20–39%', '40–59%', '60–79%', '80–100%'];
+  const SHARED = 3; // skill masuk daftar kelas bila perlu diulang oleh sekurangnya sekian siswa
+  const FIRST = 5; // jumlah baris sebelum "Tampilkan semua"
+  const LEVEL = { review: ['replay', 'Perlu diulang'], ok: ['check', 'Cukup'], insufficient: ['hourglass_empty', 'Data belum cukup'] };
+  const ERRORS = { 0: 'Server tidak bisa dihubungi', 403: 'Hanya bisa dibuka di komputer ini', 404: 'Halaman ini tidak ada', 409: 'Soal sudah berganti' };
 
-  /* ── Data ───────────────────────────────────────────── */
+  /* ── Format Indonesia ───────────────────────────────── */
+  const percent = new Intl.NumberFormat('id-ID', { style: 'percent', maximumFractionDigits: 0 });
+  const number = new Intl.NumberFormat('id-ID');
+  const metric = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  const relative = new Intl.RelativeTimeFormat('id-ID', { numeric: 'auto' });
+  const longDate = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long' });
+  const pct = (value) => percent.format(Math.floor(value * 100 + 1e-9) / 100); // dibulatkan ke bawah: 49,6% tidak tampil sebagai 50%
+  function ago(iso) {
+    const seconds = (new Date(iso).getTime() - Date.now()) / 1000;
+    for (const [unit, size] of [['day', 86400], ['hour', 3600], ['minute', 60]]) {
+      if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);
+    }
+    return 'baru saja';
+  }
+  const score = (k) => 'benar ' + k.n_correct + ' dari ' + k.n_practice;
+
+  /* ── Data: satu entri per path; entri basi tetap tampil sampai gantinya tiba. ── */
   function api(path, options) {
     return fetch(path, options).then((res) => res.json().catch(() => ({})).then((body) => {
       if (res.ok) return body;
-      throw { status: res.status, title: TITLES[res.status] || 'Galat ' + res.status, detail: typeof body.detail === 'string' ? body.detail : '' };
+      throw { status: res.status, title: ERRORS[res.status] || 'Terjadi gangguan di server', detail: res.status === 403 && typeof body.detail === 'string' ? body.detail : '' };
     }), () => {
-      throw { status: 0, title: 'Tidak dapat menghubungi server', detail: 'Periksa apakah server demo masih berjalan, lalu coba lagi.' };
+      throw { status: 0, title: ERRORS[0], detail: 'Periksa apakah server demo masih berjalan, lalu muat ulang.' };
     });
   }
-
-  /* Satu entri per path. Entri basi dimuat ulang sambil tetap menampilkan data lama supaya layar tidak berkedip. */
   const cache = new Map();
   function load(path) {
     let e = cache.get(path);
@@ -30,427 +40,296 @@
     if (!e.pending && (e.stale || (e.data === undefined && !e.error))) {
       e.pending = true;
       e.stale = false;
-      api(path).then((data) => { e.data = data; e.error = null; }, (error) => { e.error = error; })
-        .finally(() => { e.pending = false; draw(); });
+      api(path).then((data) => { e.data = data; e.error = null; }, (error) => { e.error = error; }).finally(() => { e.pending = false; draw(); });
     }
     return e;
   }
-  function refresh(prefix) {
-    cache.forEach((e, path) => { if (path.startsWith(prefix)) { e.stale = true; e.error = null; } });
-    draw();
-  }
+  const refresh = (prefix) => cache.forEach((e, path) => { if (path.startsWith(prefix)) e.stale = true; });
 
-  /* ── Keadaan layar dan rute (hash) ──────────────────── */
-  const ui = { sort: 0, query: '', key: '', elemen: '', tab: 0, practice: null };
-  function route() {
-    const raw = location.hash.replace(/^#\/?/, ''), cut = raw.indexOf('?');
-    return { parts: (cut < 0 ? raw : raw.slice(0, cut)).split('/').filter(Boolean), query: new URLSearchParams(cut < 0 ? '' : raw.slice(cut + 1)) };
-  }
+  /* ── Keadaan layar ──────────────────────────────────── */
+  const ui = { key: null, started: false, query: '', all: false, open: new Set(), practice: null, done: null, focus: null };
+  const kept = new Map(); // keadaan daftar per rute, supaya kembali dari rincian tidak mengulang dari awal
   let queued = false;
   function draw() {
     if (queued) return;
     queued = true;
-    queueMicrotask(() => { queued = false; render(app(), document.getElementById('root')); });
+    queueMicrotask(() => { queued = false; paint(); });
   }
-
-  /* ── Format ─────────────────────────────────────────── */
-  const pct = (value) => (value === null || value === undefined ? '—' : Math.round(value * 100) + '%');
-  function ago(iso) {
-    if (!iso) return 'belum pernah';
-    const s = (Date.now() - new Date(iso).getTime()) / 1000;
-    if (s < 90) return 'baru saja';
-    if (s < 3600) return Math.round(s / 60) + ' menit lalu';
-    if (s < 86400) return Math.round(s / 3600) + ' jam lalu';
-    return Math.round(s / 86400) + ' hari lalu';
-  }
-  const at = (skill, i) => (skill.estimates[i] ? skill.estimates[i].mastery : null);
-  const horizonLabel = (days) => (days === 0 ? 'Sekarang' : days + ' hari');
-  function facts(k) {
-    if (k.basis === 'unavailable') return 'Model tidak mengenal soal skill ini';
-    if (k.basis === 'prior_only') return 'Belum pernah dilatih; ini perkiraan awal';
-    return 'Benar ' + k.n_correct + ' dari ' + k.n_practice + ', terakhir ' + ago(k.last_practiced_at);
-  }
+  const announce = (text) => { document.getElementById('status').textContent = text; };
 
   /* ── Bagian bersama ─────────────────────────────────── */
-  const icon = (name, slot) => html`<md-icon slot=${slot || nothing} aria-hidden="true">${unsafeSVG(icons[name])}</md-icon>`;
-  const waiting = () => html`<md-linear-progress indeterminate aria-label="Memuat"></md-linear-progress>`;
-  /* Satu skala warna untuk semua perkiraan: satu rona, makin gelap makin tinggi; angkanya selalu tertulis. */
-  const heat = (value, title) => (value === null || value === undefined
-    ? html`<span class="heat heat--none" title=${title || nothing}>—</span>`
-    : html`<span class="heat heat--${Math.min(4, Math.floor(value * 5))}" title=${title || nothing}>${pct(value)}</span>`);
-  const legend = () => html`<div class="legend" aria-hidden="true"><span>Perkiraan peluang benar</span>
-    ${HEAT_STEPS.map((label, i) => html`<span class="heat heat--${i}">${label}</span>`)}</div>`;
-  const avatar = (name) => html`<span class="avatar" aria-hidden="true">${name.replace(/\D/g, '') || name[0]}</span>`;
-  /* Beberapa skill_id berbagi kode dan nama CCSS yang sama; nomor skill membedakannya. */
-  const skillCode = (k) => k.node_code + ' (skill ' + k.skill_id + ')';
-  const fact = (label, value) => html`<div><dt>${label}</dt><dd>${value}</dd></div>`;
-  function head(title, sub, back, overline) {
-    return html`<header class="head">
-      ${back ? html`<md-icon-button href=${back} aria-label="Kembali">${icon('arrow_back')}</md-icon-button>` : nothing}
-      <div>${overline ? html`<p class="overline">${overline}</p>` : nothing}<h2 class="md-typescale-headline-small">${title}</h2>${sub ? html`<p class="sub">${sub}</p>` : nothing}</div>
-    </header>`;
-  }
-  /* Chip pilihan tunggal: semua opsi terlihat, satu selalu terpilih. */
-  function choice(label, options, current, onPick) {
-    return html`<div class="choice"><span class="choice__label">${label}</span>
-      <md-chip-set aria-label=${label}>${options.map(([value, text]) => html`
-        <md-filter-chip label=${text} .selected=${value === current} @click=${(e) => { e.currentTarget.selected = true; onPick(value); }}></md-filter-chip>`)}
-      </md-chip-set></div>`;
-  }
-  function notice(title, detail, actions, error) {
-    return html`<md-filled-card class="card notice ${error ? 'notice--error' : ''}" role=${error ? 'alert' : 'status'}>
-      <h2 class="md-typescale-title-large">${error ? icon('error') : nothing}${title}</h2>
-      <p>${detail}</p>
-      ${actions ? html`<div class="actions">${actions}</div>` : nothing}
-    </md-filled-card>`;
-  }
-  /* Mengembalikan templat galat atau memuat bila ada entri yang belum siap; null bila semua siap. */
-  function gate(entries, backHref, backLabel) {
+  const icon = (name) => html`<md-icon aria-hidden="true">${unsafeSVG(icons[name])}</md-icon>`;
+  const status = (level) => html`<span class="status status--${level}">${icon(LEVEL[level][0])}${LEVEL[level][1]}</span>`;
+  const loading = (what) => html`<div class="loading" role="status"><md-linear-progress indeterminate aria-label="Memuat ${what}"></md-linear-progress><p>Memuat ${what}…</p></div>`;
+  const problem = (error, action) => html`<div class="notice notice--error" role="alert"><p class="verdict">${icon('error')}${error.title}</p>
+    ${error.detail ? html`<p>${error.detail}</p>` : nothing}${action ? html`<div class="actions">${action}</div>` : nothing}</div>`;
+  /* Mengembalikan templat memuat atau galat bila ada entri yang belum siap; null bila semua siap. */
+  function gate(entries, what) {
     const failed = entries.find((e) => e.error && e.data === undefined);
-    if (failed) {
-      const retry = () => { entries.forEach((e) => { if (e.error) e.error = null; }); draw(); };
-      return notice(failed.error.title, failed.error.detail, html`
-        ${failed.error.status === 404 ? nothing : html`<md-filled-button @click=${retry}>Coba lagi</md-filled-button>`}
-        ${backHref ? html`<md-text-button href=${backHref}>${backLabel}</md-text-button>` : nothing}`, true);
-    }
-    return entries.every((e) => e.data !== undefined) ? null : waiting();
+    if (!failed) return entries.every((e) => e.data !== undefined) ? null : loading(what);
+    const retry = () => { entries.forEach((e) => { e.error = null; }); draw(); };
+    return problem(failed.error, failed.error.status === 404 ? html`<md-filled-button href="#/">Ke halaman awal</md-filled-button>` : html`<md-filled-button @click=${retry}>Coba lagi</md-filled-button>`);
   }
-  function skillItem(k, href, selected) {
-    return html`<md-list-item type=${href ? 'link' : 'text'} href=${href || nothing} class=${selected ? 'is-selected' : ''} aria-current=${selected ? 'true' : nothing}>
-      <div slot="overline">${skillCode(k)}</div>
-      <div slot="headline">${k.node_name}</div>
-      <div slot="supporting-text">${facts(k)}</div>
-      <div slot="end" class="est">${heat(at(k, 0), 'Perkiraan sekarang')}${k.estimates.length > 1 && k.basis !== 'unavailable'
-        ? html`<small>${k.estimates[k.estimates.length - 1].horizon_days} hari ${pct(k.estimates[k.estimates.length - 1].mastery)}</small>` : nothing}</div>
-    </md-list-item>`;
+  function fold(title, count, content) {
+    return html`<details class="fold"><summary><h2>${title} (${count})</h2>${icon('chevron_right')}</summary>${content}</details>`;
+  }
+  /* Baris skill: nama dulu, fakta mentah di bawahnya. Persentase hanya untuk guru; label status
+     hanya di daftar campuran, karena di daftar lain judul bagiannya sudah menyebut statusnya. */
+  function skillRow(k, { href, teacher, mixed } = {}) {
+    const sub = teacher ? k.elemen + ' (' + k.node_code + '), ' + score(k) + ', terakhir ' + ago(k.last_practiced_at) : k.elemen + ', ' + score(k);
+    const body = html`<span class="row__main"><span class="row__title" lang="en">${k.title}</span><span class="row__sub">${sub}</span></span>
+      ${teacher || mixed ? html`<span class="row__end">${mixed ? status(k.level) : nothing}${teacher ? html`<span>perkiraan ${pct(k.mastery)}</span>` : nothing}</span>` : nothing}`;
+    return href ? html`<li><a class="row" href=${href}>${body}${icon('chevron_right')}</a></li>` : html`<li class="row">${body}</li>`;
   }
 
-  function shell(active, title, content, cls) {
-    return html`<div class="app">
-      <nav class="rail" aria-label="Navigasi utama">
-        <a class="brand" id="brand" href="#/" aria-label="neuroretain, ke beranda">${icon('calculate')}<md-ripple for="brand"></md-ripple><md-focus-ring for="brand"></md-focus-ring></a>
-        ${NAV.map(([id, label, name]) => html`
-        <a class="rail__item" id="nav-${id}" href="#/${id}" aria-current=${active === id ? 'page' : nothing}>
-          <span class="rail__pill"><md-ripple for="nav-${id}"></md-ripple>${icon(active === id && icons[name + '_fill'] ? name + '_fill' : name)}</span>
-          <span>${label}</span>
-          <md-focus-ring for="nav-${id}" inward></md-focus-ring>
-        </a>`)}
-      </nav>
-      <div class="main">
-        <header class="bar">
-          <h1 class="md-typescale-headline-small">${title}</h1>
-          <span class="marker" title="Kelas, siswa, dan riwayat dibuat ulang tiap server dinyalakan.">${icon('info')}Data siswa sintetis</span>
-        </header>
-        <main class="page ${cls || ''}">${content}</main>
-      </div>
-    </div>`;
-  }
-  const col = (content, cls) => html`<div class="col ${cls || ''}">${content}</div>`;
-
-  /* ── Beranda ────────────────────────────────────────── */
-  function viewBeranda() {
-    return shell('', 'neuroretain', col(html`
-      <div class="intro">
-        <p class="display">Siapa perlu mengulang apa?</p>
-        <p class="lead">Dari riwayat jawaban, model memperkirakan peluang tiap siswa menjawab benar per skill matematika. Semua siswa di demo ini sintetis.</p>
-      </div>
-      <div class="roles">
-        <md-filled-card class="card card--hero role">${icon('groups_fill')}
-          <h2 class="md-typescale-headline-small">Guru</h2><p>Lihat peta kelas per elemen Fase D dan daftar skill yang perlu diulang tiap siswa.</p>
-          <div class="actions"><md-filled-tonal-button href="#/kelas">Buka dasbor kelas</md-filled-tonal-button></div>
-        </md-filled-card>
-        <md-filled-card class="card card--tonal role">${icon('school_fill')}
-          <h2 class="md-typescale-headline-small">Siswa</h2><p>Pilih nama samaran, lihat skill yang disarankan diulang, lalu berlatih.</p>
-          <div class="actions"><md-filled-button href="#/siswa">Pilih siswa</md-filled-button></div>
-        </md-filled-card>
-        <md-filled-card class="card role">${icon('info_fill')}
-          <h2 class="md-typescale-headline-small">Tentang model</h2><p>Metrik uji, cara membaca angka, dan keterbatasannya.</p>
-          <div class="actions"><md-outlined-button href="#/model">Buka kartu model</md-outlined-button></div>
-        </md-filled-card>
-      </div>`));
-  }
-
-  /* ── Guru: kelas dan rincian siswa ──────────────────── */
-  function studentDetail(studentId) {
-    const student = load('/v1/students/' + studentId);
-    const blocked = gate([student], '#/kelas', 'Kembali ke kelas');
-    if (blocked) return html`<md-filled-card class="card pane pane--detail">${head('Rincian siswa', '', '#/kelas')}${blocked}</md-filled-card>`;
-    const s = student.data, shown = s.skills.filter((k) => !ui.elemen || k.elemen === ui.elemen);
-    const practiced = shown.filter((k) => k.basis === 'practiced').sort((a, b) => at(a, 0) - at(b, 0));
-    const groups = [practiced.filter((k) => k.review), practiced.filter((k) => !k.review), shown.filter((k) => k.basis !== 'practiced')];
-    const tabs = ['Diulang (' + groups[0].length + ')', 'Dilatih (' + groups[1].length + ')', 'Belum (' + groups[2].length + ')', 'Riwayat'];
-    const empties = ['Tidak ada skill di bawah ambang ' + pct(s.review_below) + '.', 'Tidak ada.', 'Tidak ada.'];
-    const pick = (name) => (e) => { ui.elemen = e.currentTarget.selected ? name : ''; draw(); };
-    const history = () => html`<md-list>${s.history.map((item) => html`<md-list-item>
-        ${icon(item.correct ? 'check_circle' : 'cancel', 'start')}
-        <div slot="headline">${item.correct ? 'Benar' : 'Salah'}, soal ${item.problem_id}</div>
-        <div slot="supporting-text">Skill ${item.skill_ids.join(', ')}${item.hint_count ? ', ' + item.hint_count + ' bantuan' : ''}</div>
-        <div slot="trailing-supporting-text">${ago(item.end_time)}</div>
-      </md-list-item>`)}</md-list>
-      ${s.n_interactions > s.history.length ? html`<p class="sub">${s.history.length} jawaban terbaru dari ${s.n_interactions}.</p>` : nothing}`;
-    return html`<md-filled-card class="card pane pane--detail">
-      ${head(s.display_name, '', '#/kelas', s.student_id)}
-      <dl class="facts">${fact('Perkiraan rata-rata', pct(s.mean_mastery))}${fact('Jawaban benar', s.n_correct + '/' + s.n_interactions)}${fact('Terakhir aktif', ago(s.last_interaction_at))}</dl>
-      <md-chip-set aria-label="Saring elemen Fase D">${s.mastery_by_elemen.map((e) => html`
-        <md-filter-chip label=${e.elemen} .selected=${ui.elemen === e.elemen} @click=${pick(e.elemen)}></md-filter-chip>`)}</md-chip-set>
-      <md-tabs .activeTabIndex=${ui.tab} @change=${(e) => { ui.tab = e.target.activeTabIndex; draw(); }}>
-        ${tabs.map((label) => html`<md-secondary-tab>${label}</md-secondary-tab>`)}
-      </md-tabs>
-      <div class="scroll">${ui.tab === 3 ? history()
-        : groups[ui.tab].length ? html`<md-list>${groups[ui.tab].map((k) => skillItem(k))}</md-list>` : html`<p class="empty">${empties[ui.tab]}</p>`}</div>
-    </md-filled-card>`;
-  }
-  function classSummary(all) {
-    const recs = load('/v1/review');
-    const mean = all.reduce((sum, s) => sum + s.mean_mastery, 0) / (all.length || 1);
-    const pairs = all.reduce((sum, s) => sum + s.n_review_skills, 0);
-    let ranking = gate([recs]);
-    if (!ranking) {
-      const bySkill = new Map();
-      recs.data.items.forEach((r) => { const e = bySkill.get(r.skill.skill_id) || { skill: r.skill, n: 0 }; e.n += 1; bySkill.set(r.skill.skill_id, e); });
-      const top = [...bySkill.values()].sort((a, b) => b.n - a.n).slice(0, 5), rule = recs.data.rule;
-      ranking = top.length ? html`<p class="sub">Jumlah siswa dengan perkiraan ${rule.horizon_days ? rule.horizon_days + ' hari' : 'sekarang'} di bawah ${pct(rule.below)}, dari ${all.length} siswa.</p>
-        <ol class="rank">${top.map((e) => html`<li title="${e.skill.node_name}: ${e.n} dari ${all.length} siswa">
-          <span class="rank__name"><span class="code">${skillCode(e.skill)}</span> ${e.skill.node_name}</span><span class="rank__n">${e.n} siswa</span>
-          <span class="rank__bar"><i style="width:${(e.n / all.length) * 100}%"></i></span>
-        </li>`)}</ol>` : html`<p class="empty">Tidak ada skill di bawah ambang.</p>`;
-    }
-    return html`<div class="summary">
-      <md-filled-card class="card card--hero">
-        <h2 class="md-typescale-title-medium">Perkiraan rata-rata kelas</h2>
-        <p class="display display--number">${pct(mean)}</p>
-        <p>Peluang menjawab benar pada percobaan pertama, dirata-rata atas ${all.length} siswa dan skill yang pernah mereka latih. Ada ${pairs} pasangan siswa–skill di bawah ambang.</p>
-        <div class="actions"><md-filled-tonal-button href="#/ulang">Buka daftar perlu diulang</md-filled-tonal-button></div>
-      </md-filled-card>
-      <md-filled-card class="card">
-        <h2 class="md-typescale-title-large">Paling banyak perlu diulang</h2>
-        ${ranking}
-      </md-filled-card>
-    </div>`;
-  }
-  function viewKelas(studentId) {
-    const roster = load('/v1/students'), blocked = gate([roster]);
-    if (blocked) return shell('kelas', 'Kelas 7A', col(blocked));
-    const all = roster.data.items, students = all.filter((s) => s.display_name.toLowerCase().includes(ui.query.toLowerCase())).sort(SORTS[ui.sort][0]);
-    const elemen = all.length ? all[0].mastery_by_elemen.map((e) => e.elemen) : [];
-    const table = html`<md-filled-card class="card">
-      <div class="card__head">
-        <h2 class="md-typescale-title-large">Siswa per elemen Fase D</h2>
-        <label class="search">${icon('search')}<input type="search" placeholder="Cari siswa" aria-label="Cari siswa" .value=${ui.query} @input=${(e) => { ui.query = e.target.value; draw(); }}></label>
-      </div>
-      <div class="toolbar">${choice('Urutkan', SORTS.map((sort, i) => [i, sort[1]]), ui.sort, (i) => { ui.sort = i; draw(); })}${legend()}</div>
-      ${students.length ? html`<div class="table-wrap"><table class="table table--grid">
-        <thead><tr><th scope="col">Siswa</th>${elemen.map((name) => html`<th scope="col" class="num">${name}</th>`)}<th scope="col" class="num">Rata-rata</th></tr></thead>
-        <tbody>${students.map((s) => html`<tr class=${s.student_id === studentId ? 'is-selected' : ''} @click=${() => { location.hash = '#/kelas/' + s.student_id; }}>
-          <th scope="row"><a class="who" href="#/kelas/${s.student_id}" aria-current=${s.student_id === studentId ? 'true' : nothing}>${avatar(s.display_name)}
-            <span><span class="who__name">${s.display_name}</span><small>${s.n_review_skills} skill perlu diulang</small></span></a></th>
-          ${s.mastery_by_elemen.map((e) => html`<td class="num">${heat(e.mean_mastery, e.n_skills_practiced
-            ? e.elemen + ': ' + pct(e.mean_mastery) + ', rata-rata ' + e.n_skills_practiced + ' skill yang pernah dilatih' : e.elemen + ': belum ada skill yang dilatih')}</td>`)}
-          <td class="num"><b class="avg">${pct(s.mean_mastery)}</b></td>
-        </tr>`)}</tbody>
-      </table></div>` : html`<p class="empty">Tidak ada siswa yang cocok dengan "${ui.query}".</p>`}
-    </md-filled-card>`;
-    return shell('kelas', 'Kelas 7A', [col(html`${classSummary(all)}${table}`, 'col--list'), studentId ? studentDetail(studentId) : nothing], studentId ? 'has-detail' : '');
-  }
-
-  /* ── Guru: perlu diulang ────────────────────────────── */
-  function viewUlang(query) {
-    const days = query.get('h') === null ? 7 : Number(query.get('h')), below = query.get('ambang') === null ? 0.5 : Number(query.get('ambang'));
-    const set = (d, b) => { location.hash = '#/ulang?h=' + d + '&ambang=' + b; };
-    const recs = load('/v1/review?horizon_days=' + encodeURIComponent(days) + '&below=' + encodeURIComponent(below));
-    const withCurrent = (values, value) => (values.includes(value) ? values : values.concat([value]));
-    let content;
-    if (recs.error && recs.data === undefined) {
-      content = notice(recs.error.title, recs.error.detail || (recs.error.status === 422 ? 'Horizon atau ambang di luar rentang yang didukung.' : ''), recs.error.status === 422
-        ? html`<md-filled-button @click=${() => set(7, 0.5)}>Kembali ke 7 hari, 50%</md-filled-button>`
-        : html`<md-filled-button @click=${() => { recs.error = null; draw(); }}>Coba lagi</md-filled-button>`, true);
-    } else if (!recs.data) {
-      content = waiting();
-    } else if (!recs.data.items.length) {
-      content = notice('Tidak ada yang perlu diulang', 'Tidak ada skill yang pernah dilatih dengan perkiraan di bawah ' + pct(below) + ' pada horizon ini. Coba naikkan ambangnya.');
-    } else {
-      const items = recs.data.items;
-      content = html`<md-filled-card class="card">
-        <div class="card__head"><h2 class="md-typescale-title-large">${items.length} pasangan siswa–skill</h2></div>
-        <div class="table-wrap"><table class="table">
-          <thead><tr><th scope="col">Siswa</th><th scope="col">Skill</th><th scope="col" class="num">Sekarang</th>
-            ${days ? html`<th scope="col" class="num">${days} hari</th>` : nothing}<th scope="col" class="num">Benar dari latihan</th><th scope="col" class="num">Terakhir dilatih</th></tr></thead>
-          <tbody>${items.map((r) => html`<tr>
-            <th scope="row"><a class="who" href="#/kelas/${r.student_id}">${avatar(r.display_name)}<span class="who__name">${r.display_name}</span></a></th>
-            <td><span class="code">${skillCode(r.skill)}</span><span class="skill">${r.skill.node_name}</span><small>${r.skill.elemen}</small></td>
-            <td class="num">${heat(at(r.skill, 0))}</td>
-            ${days ? html`<td class="num">${heat(at(r.skill, 1))}</td>` : nothing}
-            <td class="num">${r.skill.n_correct} dari ${r.skill.n_practice}</td><td class="num">${ago(r.skill.last_practiced_at)}</td>
-          </tr>`)}</tbody>
-        </table></div>
-      </md-filled-card>`;
-    }
-    return shell('ulang', 'Perlu diulang', col(html`
-      <md-filled-card class="card">
-        <p class="lead">Skill yang pernah dilatih dan perkiraannya di bawah ambang, dari yang terendah. Ambang ini asumsi, bukan hasil validasi; baca bersama jumlah latihan dan jumlah benar.</p>
-        <div class="toolbar">
-          ${choice('Perkiraan pada', withCurrent([0, 1, 3, 7, 14], days).map((d) => [d, horizonLabel(d)]), days, (d) => set(d, below))}
-          ${choice('Ambang di bawah', withCurrent([0.4, 0.5, 0.6, 0.7], below).map((b) => [b, pct(b)]), below, (b) => set(days, b))}
-        </div>
-      </md-filled-card>
-      ${content}`));
-  }
-
-  /* ── Siswa ──────────────────────────────────────────── */
-  function viewPilihSiswa() {
-    const roster = load('/v1/students');
-    return shell('siswa', 'Siswa', col(html`<md-filled-card class="card card--narrow">
-      ${head('Pilih nama samaran', 'Demo ini tanpa login. Pilih salah satu siswa sintetis untuk melihat skill yang disarankan diulang.')}
-      ${gate([roster]) || html`<md-list>${[...roster.data.items].sort(SORTS[2][0]).map((s) => html`
-        <md-list-item type="link" href="#/siswa/${s.student_id}">
-          <span slot="start">${avatar(s.display_name)}</span>
-          <div slot="headline">${s.display_name}</div><div slot="supporting-text">${s.n_review_skills} skill disarankan diulang</div>
-          <div slot="end">${heat(s.mean_mastery, 'Perkiraan rata-rata')}</div>
-        </md-list-item>`)}</md-list>`}
-    </md-filled-card>`));
-  }
-  function practice(studentId, skill) {
-    const p = ui.practice || (ui.practice = { phase: 'idle' });
-    const serve = () => {
-      if (p.before === undefined) p.before = at(skill, 0);
-      Object.assign(p, { phase: 'loading', item: null, choice: null, result: null, sendError: null });
-      draw();
-      api('/v1/students/' + studentId + '/practice?skill_id=' + skill.skill_id).then(
-        (item) => Object.assign(p, { phase: 'question', item }), (error) => Object.assign(p, { phase: 'error', error })).finally(draw);
+  /* ── Masuk: pilih peran satu kali ───────────────────── */
+  function viewEnter() {
+    return {
+      title: 'Siapa perlu mengulang apa?',
+      body: html`<p class="lead">Dari riwayat jawaban, model memperkirakan skill matematika mana yang belum dikuasai tiap siswa. Semua siswa di demo ini rekaan.</p>
+        <nav class="choices" aria-label="Pilih peran">
+          <a class="choice" href="#/guru">${icon('groups')}<span class="row__main"><span class="row__title">Saya guru</span><span class="row__sub">Lihat skill yang perlu diulang kelas dan tiap siswa</span></span>${icon('chevron_right')}</a>
+          <a class="choice" href="#/siswa">${icon('school')}<span class="row__main"><span class="row__title">Saya siswa</span><span class="row__sub">Pilih nama, lalu berlatih skill yang disarankan</span></span>${icon('chevron_right')}</a>
+        </nav>`,
     };
-    const submit = () => {
-      if (p.choice === null || p.sending) return;
-      Object.assign(p, { sending: true, sendError: null });
-      draw();
-      api('/v1/students/' + studentId + '/practice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ problem_id: p.item.problem_id, selected_option: p.choice }) }).then(
-        (result) => { Object.assign(p, { phase: 'feedback', result, answered: true }); refresh('/v1/students'); refresh('/v1/review'); },
-        (error) => { p.sendError = error; }).finally(() => { p.sending = false; draw(); });
-    };
-    const header = html`<md-filled-card class="card">
-      ${head(skill.node_name, skill.elemen, '#/siswa/' + studentId, skillCode(skill))}
-      <dl class="facts">
-        ${!p.answered ? fact('Perkiraan sekarang', pct(at(skill, 0))) : fact('Perkiraan sebelum → sesudah', pct(p.before) + ' → ' + pct(at(skill, 0)))}
-        ${fact('Perkiraan 7 hari', pct(at(skill, 1)))}${fact('Benar dari latihan', skill.n_correct + '/' + skill.n_practice)}${fact('Terakhir dilatih', ago(skill.last_practiced_at))}
-      </dl>
-      ${p.phase === 'idle' ? html`<div class="actions"><md-filled-button ?disabled=${!skill.practice_items} @click=${serve}>${icon('play_arrow', 'icon')}Mulai latihan</md-filled-button></div>
-        ${skill.practice_items ? nothing : html`<p class="empty">Tidak ada soal latihan untuk skill ini di server.</p>`}` : nothing}
-    </md-filled-card>`;
-    if (p.phase === 'idle') return header;
-    if (p.phase === 'loading') return html`${header}<md-filled-card class="card">${waiting()}</md-filled-card>`;
-    if (p.phase === 'error') {
-      return html`${header}${notice(p.error.title, p.error.detail, p.error.status === 0 ? html`<md-filled-button @click=${serve}>Coba lagi</md-filled-button>` : null, true)}`;
+  }
+
+  /* ── Guru: skill yang perlu diulang bersama ─────────── */
+  function viewTeacher() {
+    const review = load('/v1/review'), roster = load('/v1/students');
+    const blocked = gate([review, roster], 'daftar skill');
+    if (blocked) return { role: 'guru', tab: 'guru', title: 'Perlu diulang', body: blocked };
+    const groups = new Map();
+    for (const item of review.data.items) {
+      const group = groups.get(item.skill.skill_id) || { skill: item.skill, students: [] };
+      group.students.push(item);
+      groups.set(item.skill.skill_id, group);
     }
-    const done = p.phase === 'feedback', r = p.result;
-    /* body_html dan opsi sudah dibersihkan server (daftar tag yang diizinkan, tanpa atribut). */
-    return html`${header}
-      <md-filled-card class="card question">
-        ${p.item.repeated ? html`<p class="sub">Semua soal skill ini sudah pernah dijawab; soal diulang.</p>` : nothing}
-        <div class="question__body">${unsafeHTML(p.item.body_html)}</div>
-        <div class="options" role="radiogroup" aria-label="Pilihan jawaban">${p.item.options.map((option, i) => html`
-          <label class="option ${p.choice === i ? 'is-chosen' : ''} ${done && i === r.correct_option ? 'is-correct' : ''}">
-            <md-radio name="opsi" value=${i} .checked=${p.choice === i} ?disabled=${done} @change=${() => { p.choice = i; draw(); }}></md-radio>
-            <span class="option__text">${unsafeHTML(option)}</span>
-            ${done && i === r.correct_option ? html`<span class="option__mark">Jawaban benar</span>` : done && i === r.selected_option ? html`<span class="option__mark">Pilihanmu</span>` : nothing}
+    const all = [...groups.values()].sort((a, b) => b.students.length - a.students.length || a.skill.title.localeCompare(b.skill.title));
+    const shared = all.filter((g) => g.students.length >= SHARED), total = roster.data.items.length, rule = review.data.rule;
+    const shown = ui.all ? shared : shared.slice(0, FIRST);
+    const toggle = (id) => (e) => { if (e.target.open) ui.open.add(id); else ui.open.delete(id); };
+    const group = (g) => html`<li><details class="group" ?open=${ui.open.has(g.skill.skill_id)} @toggle=${toggle(g.skill.skill_id)}>
+      <summary class="row"><span class="row__main"><span class="row__title" lang="en">${g.skill.title}</span><span class="row__sub">${g.skill.elemen} (${g.skill.node_code})</span></span>
+        <span class="count"><span class="meter" style="--v:${g.students.length / total}" aria-hidden="true"><i></i></span>${g.students.length} dari ${total} siswa</span>${icon('chevron_right')}</summary>
+      <ul class="list">${g.students.map((s) => html`<li><a class="row" href="#/guru/siswa/${s.student_id}">
+        <span class="row__main"><span class="row__title">${s.display_name}</span><span class="row__sub">${score(s.skill)}, terakhir ${ago(s.skill.last_practiced_at)}</span></span><span class="row__end">perkiraan ${pct(s.skill.mastery)}</span>${icon('chevron_right')}</a></li>`)}</ul>
+    </details></li>`;
+    return {
+      role: 'guru', tab: 'guru',
+      title: shared.length ? shared.length + ' skill perlu diulang bersama' : 'Belum ada skill yang perlu diulang bersama',
+      body: html`<p class="lead">${shared.length
+        ? 'Tiap skill di bawah perlu diulang oleh ' + SHARED + ' siswa atau lebih, dari yang paling banyak. Buka satu skill untuk melihat siswanya.'
+        : 'Tidak ada skill yang perlu diulang oleh ' + SHARED + ' siswa atau lebih.'}</p>
+        ${shared.length ? html`<ol class="list">${shown.map(group)}</ol>` : nothing}
+        ${shared.length > shown.length ? html`<div class="actions"><md-outlined-button @click=${() => { ui.all = true; ui.focus = '.list > li:nth-child(' + (FIRST + 1) + ') summary'; draw(); }}>Tampilkan semua ${shared.length} skill</md-outlined-button></div>` : nothing}
+        ${all.length > shared.length ? html`<p class="lead">${all.length - shared.length} skill lain hanya perlu diulang oleh satu atau dua siswa. <a href="#/guru/siswa">Lihat per siswa</a>.</p>` : nothing}
+        <details class="fold"><summary><h2>Cara daftar ini dibuat</h2>${icon('chevron_right')}</summary>
+          <p class="lead">Model memperkirakan peluang tiap siswa menjawab benar pada tiap skill. Sebuah skill ditandai perlu diulang bila siswa sudah menjawab sekurangnya ${rule.min_practice} soalnya dan perkiraannya di bawah ${pct(rule.below)}. Batas itu asumsi, bukan hasil pengujian, jadi daftar ini saran. Keputusan mengulang tetap pada guru.</p>
+        </details>`,
+    };
+  }
+
+  /* ── Guru: daftar siswa dan satu siswa ──────────────── */
+  function viewRoster() {
+    const roster = load('/v1/students'), blocked = gate([roster], 'daftar siswa');
+    if (blocked) return { role: 'guru', tab: 'guru/siswa', title: 'Siswa', body: blocked };
+    const query = ui.query.trim().toLowerCase();
+    const students = roster.data.items.filter((s) => s.display_name.toLowerCase().includes(query))
+      .sort((a, b) => b.n_review_skills - a.n_review_skills || a.display_name.localeCompare(b.display_name));
+    const search = (e) => { ui.query = e.target.value; draw(); };
+    announce(query ? students.length + ' siswa cocok dengan pencarian.' : '');
+    return {
+      role: 'guru', tab: 'guru/siswa', title: 'Siswa',
+      body: html`<p class="lead">Diurutkan dari yang paling banyak skill perlu diulang.</p>
+        <label class="field"><span class="sr-only">Cari siswa</span>${icon('search')}<input type="search" placeholder="Cari siswa" autocomplete="off" .value=${ui.query} @input=${search}></label>
+        ${students.length ? html`<ul class="list">${students.map((s) => html`<li><a class="row" href="#/guru/siswa/${s.student_id}">
+          <span class="row__main"><span class="row__title">${s.display_name}</span>
+          <span class="row__sub">${s.n_review_skills ? s.n_review_skills + ' skill perlu diulang' : 'Tidak ada skill yang perlu diulang'}</span></span>${icon('chevron_right')}</a></li>`)}</ul>`
+        : html`<p class="lead">Tidak ada siswa bernama "${ui.query}". Periksa ejaannya atau kosongkan pencarian.</p>`}`,
+    };
+  }
+  function viewStudentForTeacher(studentId) {
+    const student = load('/v1/students/' + studentId), blocked = gate([student], 'data siswa');
+    const back = ['#/guru/siswa', 'Semua siswa'];
+    if (blocked) return { role: 'guru', tab: 'guru/siswa', back, title: 'Siswa', body: blocked };
+    const s = student.data, practiced = s.skills.filter((k) => k.basis === 'practiced').sort((a, b) => a.mastery - b.mastery);
+    const of = (level) => practiced.filter((k) => k.level === level);
+    const rows = (skills) => html`<ul class="list">${skills.map((k) => skillRow(k, { teacher: true }))}</ul>`;
+    const titles = new Map(s.skills.map((k) => [k.skill_id, k.title]));
+    const review = of('review'), ok = of('ok'), few = of('insufficient');
+    return {
+      role: 'guru', tab: 'guru/siswa', back, title: s.display_name,
+      body: html`<p class="lead">${review.length} dari ${practiced.length} skill yang pernah dilatih perlu diulang. Menjawab benar ${number.format(s.n_correct)} dari ${number.format(s.n_interactions)} soal, terakhir aktif ${ago(s.last_interaction_at)}.</p>
+        <section><h2>Perlu diulang (${review.length})</h2>
+          ${review.length ? rows(review) : html`<p class="lead">Tidak ada skill yang perlu diulang.</p>`}</section>
+        ${ok.length ? fold('Cukup', ok.length, rows(ok)) : nothing}
+        ${few.length ? fold('Data belum cukup', few.length, html`<p class="lead">Kurang dari ${s.min_practice} jawaban, jadi perkiraannya belum dipakai untuk saran.</p>${rows(few)}`) : nothing}
+        ${fold('Jawaban terbaru', s.history.length, html`<ul class="list">${s.history.map((a) => html`<li class="row row--tight">
+          ${icon(a.correct ? 'check_circle' : 'cancel')}<span class="row__main"><span class="row__title">${a.correct ? 'Benar' : 'Salah'}</span>
+          <span class="row__sub">${a.skill_ids.map((id) => titles.get(id)).join('; ')}</span></span><span class="row__end">${ago(a.end_time)}</span></li>`)}</ul>`)}`,
+    };
+  }
+
+  /* ── Siswa: pilih nama, satu langkah berikutnya, lalu latihan ── */
+  function viewPickStudent() {
+    const roster = load('/v1/students'), blocked = gate([roster], 'daftar nama');
+    return {
+      role: 'siswa', title: 'Pilih namamu',
+      body: blocked || html`<p class="lead">Demo ini tanpa login. Semua nama adalah siswa rekaan.</p>
+        <ul class="list">${roster.data.items.map((s) => html`<li><a class="row" href="#/siswa/${s.student_id}"><span class="row__main"><span class="row__title">${s.display_name}</span></span>${icon('chevron_right')}</a></li>`)}</ul>`,
+    };
+  }
+  function viewStudent(studentId) {
+    const student = load('/v1/students/' + studentId), blocked = gate([student], 'skill kamu');
+    const back = ['#/siswa', 'Ganti nama'];
+    if (blocked) return { role: 'siswa', back, title: 'Halo', body: blocked };
+    const s = student.data, link = (k) => '#/siswa/' + studentId + '/' + k.skill_id;
+    const practiced = s.skills.filter((k) => k.basis === 'practiced').sort((a, b) => a.mastery - b.mastery);
+    const ready = practiced.filter((k) => k.practice_items);
+    const suggested = ready.filter((k) => k.level === 'review');
+    const next = suggested[0] || ready[0], others = suggested.slice(1, FIRST);
+    const done = ui.done && ui.done.student_id === studentId && s.skills.find((k) => k.skill_id === ui.done.skill_id);
+    return {
+      role: 'siswa', back, title: 'Halo, ' + s.display_name,
+      body: html`${done ? html`<p class="notice notice--done" role="status">${icon('check_circle')}<span>Latihan <span lang="en">${done.title}</span> tercatat.${done.mastery > ui.done.before ? ' Perkiraanmu di skill ini naik.' : ''}</span></p>` : nothing}
+        ${next ? html`<div class="panel">
+          <p class="label">Latihan berikutnya</p>
+          <h2 class="panel__title" lang="en">${next.title}</h2>
+          <p>${next.level === 'review' ? 'Skill ini perlu diulang. Kerjakan beberapa soal untuk melatihnya lagi.' : 'Belum ada skill yang perlu diulang. Kamu tetap bisa berlatih skill ini.'}</p>
+          <div class="actions"><md-filled-button href=${link(next)}>Mulai latihan</md-filled-button></div>
+        </div>` : html`<p class="notice">Belum ada soal latihan untuk skill yang pernah kamu kerjakan.</p>`}
+        ${others.length ? html`<section><h2>Juga perlu diulang</h2><ul class="list">${others.map((k) => skillRow(k, { href: link(k) }))}</ul></section>` : nothing}
+        ${fold('Semua skill yang pernah kamu latih', practiced.length, html`<ul class="list">${practiced.map((k) => skillRow(k, { href: k.practice_items ? link(k) : null, mixed: true }))}</ul>`)}`,
+    };
+  }
+  function viewPractice(studentId, skillId) {
+    const home = '#/siswa/' + studentId, student = load('/v1/students/' + studentId), blocked = gate([student], 'soal');
+    const back = [home, 'Selesai berlatih'];
+    if (blocked) return { role: 'siswa', back, title: 'Latihan', body: blocked };
+    const skill = student.data.skills.find((k) => String(k.skill_id) === skillId);
+    if (!skill) return { role: 'siswa', back, title: 'Skill tidak ditemukan', body: html`<p class="lead">Skill ini tidak ada di daftar. Kembali dan pilih skill lain.</p>` };
+    const p = ui.practice || (ui.practice = { phase: 'new', before: skill.mastery });
+    const url = '/v1/students/' + studentId + '/practice';
+    const serve = (byUser) => {
+      Object.assign(p, { phase: 'loading', choice: null, result: null, error: null, hint: false });
+      announce('');
+      api(url + '?skill_id=' + skill.skill_id).then((item) => { Object.assign(p, { phase: 'question', item }); if (byUser) ui.focus = '#soal'; },
+        (error) => Object.assign(p, { phase: 'error', error })).finally(draw);
+      draw();
+    };
+    const check = () => {
+      if (p.choice === null) { p.hint = true; draw(); return; }
+      if (p.sending) return;
+      p.sending = true;
+      api(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ problem_id: p.item.problem_id, selected_option: p.choice }) }).then(
+        (result) => {
+          Object.assign(p, { phase: 'answered', result, error: null });
+          ui.done = { student_id: studentId, skill_id: skill.skill_id, before: p.before };
+          announce(result.correct ? 'Benar.' : 'Belum tepat. Jawaban yang benar sudah ditandai.');
+          refresh('/v1/students');
+          refresh('/v1/review');
+        },
+        (error) => { p.error = error; }).finally(() => { p.sending = false; draw(); });
+    };
+    if (p.phase === 'new') serve();
+    let body;
+    if (p.phase === 'error' && p.error.status === 404) body = problem({ title: 'Belum ada soal latihan untuk skill ini' }, html`<md-filled-button href=${home}>Pilih skill lain</md-filled-button>`);
+    else if (p.phase === 'error') body = problem(p.error, html`<md-filled-button @click=${() => serve(true)}>Coba lagi</md-filled-button>`);
+    else if (!p.item) body = loading('soal');
+    else {
+      const answered = p.phase === 'answered', busy = p.phase === 'loading' || p.sending, r = p.result;
+      /* Isi soal dan opsi sudah dibersihkan server (daftar tag yang diizinkan, tanpa atribut). */
+      body = html`<div class="question" id="soal" lang="en" tabindex="-1">${unsafeHTML(p.item.body_html)}</div>
+        <div class="options" role="radiogroup" aria-labelledby="soal">${p.item.options.map((option, i) => html`
+          <label class="option ${answered && i === r.correct_option ? 'is-correct' : ''}">
+            <input type="radio" name="opsi" .checked=${p.choice === i} ?disabled=${answered} @change=${() => { p.choice = i; p.hint = false; draw(); }}>
+            <span class="option__text" lang="en">${unsafeHTML(option)}</span>
+            ${answered && i === r.correct_option ? html`<span class="option__mark">${icon('check_circle')}Jawaban benar</span>`
+            : answered && i === r.selected_option ? html`<span class="option__mark">${icon('cancel')}Pilihanmu</span>` : nothing}
           </label>`)}</div>
-        ${done ? html`<p class="verdict ${r.correct ? 'verdict--good' : 'verdict--bad'}" role="status">${icon(r.correct ? 'check_circle' : 'cancel')}${r.correct ? 'Benar' : 'Belum benar'}. Jawabanmu tercatat.</p>` : nothing}
-        ${p.sendError ? html`<p class="verdict verdict--bad" role="alert">${icon('error')}${p.sendError.title}. ${p.sendError.status === 409 ? 'Tekan Lewati untuk memuat soal baru.' : 'Pilihanmu belum hilang; kirim lagi.'}</p>` : nothing}
-        <div class="actions">${done
-          ? html`<md-filled-button @click=${serve}>Soal berikutnya</md-filled-button><md-outlined-button @click=${() => { ui.practice = { phase: 'idle', before: p.before, answered: true }; draw(); }}>Selesai</md-outlined-button>`
-          : html`<md-filled-button ?disabled=${p.choice === null || p.sending} @click=${submit}>Kirim jawaban</md-filled-button><md-text-button ?disabled=${p.sending} @click=${serve}>Lewati</md-text-button>`}</div>
-        <p class="caption">${p.item.attribution}</p>
-      </md-filled-card>`;
-  }
-  function viewSiswa(studentId, skillId) {
-    const student = load('/v1/students/' + studentId);
-    const blocked = gate([student], '#/siswa', 'Pilih siswa lain');
-    if (blocked) return shell('siswa', 'Siswa', col(blocked));
-    const s = student.data, skills = s.skills.filter((k) => k.basis === 'practiced').sort((a, b) => at(a, 0) - at(b, 0));
-    const groups = [['Disarankan diulang', skills.filter((k) => k.review), 'Tidak ada skill di bawah ambang ' + pct(s.review_below) + '.'],
-      ['Pernah dilatih', skills.filter((k) => !k.review), 'Tidak ada.']];
-    const chosen = skills.find((k) => String(k.skill_id) === skillId);
-    const list = html`<md-filled-card class="card pane pane--list">
-      ${head(s.display_name, '', '#/siswa', s.student_id)}
-      <div class="scroll">${groups.map(([title, members, empty]) => html`
-        <h3 class="section">${title} (${members.length})</h3>
-        ${members.length ? html`<md-list>${members.map((k) => skillItem(k, '#/siswa/' + studentId + '/' + k.skill_id, chosen === k))}</md-list>` : html`<p class="empty">${empty}</p>`}`)}</div>
-    </md-filled-card>`;
-    let detail;
-    if (chosen) {
-      detail = practice(studentId, chosen);
-    } else if (skillId) {
-      detail = notice('Skill tidak ditemukan', 'Skill ini belum pernah kamu latih, jadi belum ada di daftar.', html`<md-text-button href="#/siswa/${studentId}">Kembali ke daftar skill</md-text-button>`);
-    } else {
-      const next = groups[0][1].find((k) => k.practice_items) || skills.find((k) => k.practice_items);
-      detail = html`<md-filled-card class="card card--hero">
-          <h2 class="md-typescale-title-medium">Halo, ${s.display_name}</h2>
-          <p class="display">${groups[0][1].length ? groups[0][1].length + ' skill disarankan diulang' : 'Tidak ada skill di bawah ambang'}</p>
-          ${next ? html`<p>Mulai dari <b>${next.node_name}</b>: perkiraannya ${pct(at(next, 0))}, ${facts(next).toLowerCase()}.</p>
-            <div class="actions"><md-filled-tonal-button href="#/siswa/${studentId}/${next.skill_id}">${icon('play_arrow', 'icon')}Latih skill ini</md-filled-tonal-button></div>`
-          : html`<p>Belum ada skill dengan soal latihan di server.</p>`}
-        </md-filled-card>
-        <md-filled-card class="card">
-          <dl class="facts">${fact('Perkiraan rata-rata', pct(s.mean_mastery))}${fact('Jawaban benar', s.n_correct + '/' + s.n_interactions)}${fact('Terakhir aktif', ago(s.last_interaction_at))}</dl>
-          <p class="sub">Persen di tiap skill adalah perkiraan peluang menjawab benar pada percobaan pertama, bukan nilai. Baca bersama jumlah benar dan kapan terakhir dilatih.</p>
-        </md-filled-card>`;
+        ${answered ? html`<p class="verdict">${icon(r.correct ? 'check_circle' : 'cancel')}${r.correct ? 'Benar.' : 'Belum tepat. Jawaban yang benar sudah ditandai.'}</p>` : nothing}
+        ${p.hint ? html`<p class="hint" role="alert">Pilih satu jawaban dulu.</p>` : nothing}
+        ${p.error ? problem(p.error.status === 409 ? { title: p.error.title, detail: 'Soal ini sudah diganti di tab lain. Tekan Lewati untuk memuat soal baru.' } : p.error) : nothing}
+        <div class="actions">
+          <md-filled-button ?disabled=${busy} @click=${answered ? () => serve(true) : check}>${answered ? 'Soal berikutnya' : 'Periksa jawaban'}</md-filled-button>
+          <md-text-button ?disabled=${busy} @click=${answered ? () => { location.hash = home; } : () => serve(true)}>${answered ? 'Selesai' : 'Lewati'}</md-text-button>
+        </div>
+        ${p.item.repeated ? html`<p class="caption">Semua soal skill ini sudah pernah kamu jawab, jadi soalnya diulang.</p>` : nothing}
+        <p class="caption">${p.item.attribution}</p>`;
     }
-    return shell('siswa', 'Siswa', [list, col(detail, 'col--detail')], skillId ? 'has-detail split' : 'split');
+    return { role: 'siswa', back, title: skill.title, lang: 'en', body: html`<p class="lead">${skill.elemen}</p>${body}` };
   }
 
   /* ── Tentang model ──────────────────────────────────── */
   function viewModel() {
-    const card = load('/v1/model'), blocked = gate([card]);
-    if (blocked) return shell('model', 'Tentang model', col(blocked));
-    const m = card.data;
-    const number = (key, value) => (value === undefined ? '—' : key === 'n' ? Math.round(value).toLocaleString('id-ID') : value.toFixed(3).replace('.', ','));
-    const splits = SPLITS.filter(([key]) => m.metrics[key]);
-    return shell('model', 'Tentang model', col(html`
-      <md-filled-card class="card card--hero">
-        <h2 class="md-typescale-title-medium">${m.name}</h2>
-        <p class="display">${m.target}</p>
-        <dl class="facts">
-          ${fact('Dibuat', new Date(m.created_at).toLocaleDateString('id-ID', { dateStyle: 'long' }))}${fact('Skill', m.n_skills)}
-          ${fact('Soal', m.n_items.toLocaleString('id-ID'))}${fact('Horizon terjauh', m.max_horizon_days + ' hari')}${fact('Sidik sha256', m.sha256.slice(0, 12))}
-        </dl>
-      </md-filled-card>
-      <div class="pair">
-      <md-filled-card class="card">
-        <h2 class="md-typescale-title-large">Kinerja pada data uji</h2>
-        <p class="sub">Siswa di data uji tidak pernah dilihat saat pelatihan. Kolom kedua berisi siswa yang mulai setelah periode data latih.</p>
-        ${splits.length ? html`<div class="table-wrap"><table class="table table--narrow">
-          <thead><tr><th scope="col">Metrik</th>${splits.map(([, label]) => html`<th scope="col" class="num">${label}</th>`)}</tr></thead>
-          <tbody>${METRICS.map(([key, label]) => html`<tr><th scope="row">${label}</th>${splits.map(([split]) => html`<td class="num">${number(key, m.metrics[split][key])}</td>`)}</tr>`)}</tbody>
-        </table></div>` : html`<p class="empty">Manifest model ini tidak memuat metrik uji.</p>`}
-        <p class="caption">Model dilatih pada FoundationalASSIST (arXiv:2602.00070, CC BY-NC 4.0). Siswa di demo ini sintetis.</p>
-      </md-filled-card>
-        <div class="stack">
-        <md-filled-card class="card card--tonal">
-          <h2 class="md-typescale-title-large">Cara membaca angka</h2>
-          <ul class="prose">
-            <li>Perkiraan adalah peluang menjawab benar pada percobaan pertama tanpa bantuan, dirata-rata atas soal skill itu.</li>
-            <li>Selalu baca bersama jumlah latihan, jumlah benar, dan kapan terakhir dilatih.</li>
-            <li>Skill yang belum pernah dilatih hanya punya perkiraan awal; skill tanpa soal yang dikenal model tidak punya perkiraan.</li>
-          </ul>
-        </md-filled-card>
-        <md-filled-card class="card">
-          <h2 class="md-typescale-title-large">Keterbatasan</h2>
-          <ul class="prose">${m.limitations.map((text) => html`<li>${text}</li>`)}</ul>
-        </md-filled-card>
-        </div>
-      </div>`));
+    const card = load('/v1/model'), blocked = gate([card], 'kartu model');
+    if (blocked) return { title: 'Tentang model', body: blocked };
+    const m = card.data, columns = [['test', 'Siswa baru, masa yang sama'], ['test_future', 'Siswa baru, periode berikutnya']].filter(([key]) => m.metrics[key]);
+    const rows = [['auc', 'ROC AUC (0,5 = menebak; 1 = sempurna)', metric], ['accuracy', 'Akurasi', percent], ['majority_accuracy', 'Akurasi bila selalu menebak benar', percent],
+      ['ece', 'Rata-rata selisih peluang dari kenyataan', metric], ['n', 'Jumlah jawaban yang diuji', number]];
+    return {
+      title: 'Tentang model',
+      body: html`<p class="lead">Model memperkirakan peluang seorang siswa menjawab benar pada percobaan pertama tanpa bantuan, per skill, dari riwayat jawabannya.</p>
+        <dl class="facts"><div><dt>Model</dt><dd>${m.name}</dd></div><div><dt>Dibuat</dt><dd>${longDate.format(new Date(m.created_at))}</dd></div>
+          <div><dt>Skill</dt><dd>${number.format(m.n_skills)}</dd></div><div><dt>Soal</dt><dd>${number.format(m.n_items)}</dd></div></dl>
+        ${columns.length ? html`<section><h2>Kinerja pada data uji</h2><div class="table-wrap"><table>
+          <caption>Siswa di data uji tidak pernah dilihat saat pelatihan.</caption>
+          <thead><tr><th scope="col">Ukuran</th>${columns.map(([, label]) => html`<th scope="col" class="num">${label}</th>`)}</tr></thead>
+          <tbody>${rows.map(([key, label, format]) => html`<tr><th scope="row">${label}</th>${columns.map(([split]) => html`<td class="num">${m.metrics[split][key] === undefined ? '' : format.format(m.metrics[split][key])}</td>`)}</tr>`)}</tbody>
+        </table></div></section>` : nothing}
+        <section><h2>Keterbatasan</h2><ul class="prose">${m.limitations.map((text) => html`<li>${text}</li>`)}</ul></section>
+        <p class="caption">Dilatih pada FoundationalASSIST (arXiv:2602.00070), lisensi CC BY-NC 4.0.</p>`,
+    };
   }
 
-  /* ── Akar ───────────────────────────────────────────── */
-  function app() {
-    const { parts, query } = route(), key = parts.join('/');
-    if (key !== ui.key) Object.assign(ui, { key, elemen: '', tab: 0, practice: null });
-    const down = gate([load('/v1/model')]);
-    if (down) return shell('', 'neuroretain', col(down));
-    if (parts[0] === 'kelas') return viewKelas(parts[1]);
-    if (parts[0] === 'ulang') return viewUlang(query);
-    if (parts[0] === 'siswa') return parts[1] ? viewSiswa(parts[1], parts[2]) : viewPilihSiswa();
-    if (parts[0] === 'model') return viewModel();
-    if (parts.length) return shell('', 'neuroretain', col(notice('Halaman tidak ditemukan', 'Alamat ini tidak dikenal.', html`<md-filled-button href="#/">Ke beranda</md-filled-button>`)));
-    return viewBeranda();
+  /* ── Rute dan kerangka ──────────────────────────────── */
+  function view(parts) {
+    const [a, b, c] = parts;
+    if (!a) return viewEnter();
+    if (a === 'guru' && !b) return viewTeacher();
+    if (a === 'guru' && b === 'siswa') return c ? viewStudentForTeacher(c) : viewRoster();
+    if (a === 'siswa') return c ? viewPractice(b, c) : b ? viewStudent(b) : viewPickStudent();
+    if (a === 'model') return viewModel();
+    return { title: 'Halaman tidak ditemukan', body: html`<p class="lead">Alamat ini tidak dikenal.</p><div class="actions"><md-filled-button href="#/">Ke halaman awal</md-filled-button></div>` };
+  }
+  function paint() {
+    const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean), key = parts.join('/');
+    const moved = key !== ui.key;
+    if (moved) {
+      if (ui.key !== null) kept.set(ui.key, { query: ui.query, all: ui.all, open: ui.open, scroll: window.scrollY });
+      if (!(parts[0] === 'siswa' && parts.length === 2)) ui.done = null; // pesan selesai hanya untuk beranda siswa
+      Object.assign(ui, { key, query: '', all: false, open: new Set(), practice: null, focus: null }, kept.get(key));
+      announce('');
+    }
+    const v = view(parts);
+    const failed = [...cache.values()].filter((e) => e.error && e.data !== undefined); // data lama tampil, yang baru gagal dimuat
+    const reload = () => { failed.forEach((e) => { e.error = null; e.stale = true; }); draw(); };
+    const tab = (href, label) => html`<a href="#/${href}" aria-current=${v.tab === href ? 'page' : nothing}>${label}</a>`;
+    render(html`<div class="shell">
+      <a class="skip" href="#/${key}" @click=${(e) => { e.preventDefault(); document.querySelector('main').focus(); }}>Lewati ke isi</a>
+      <header class="bar">
+        <a class="brand" href="#/">neuroretain</a>
+        ${v.role ? html`<span class="bar__role">${v.role === 'guru' ? 'Guru, kelas 7A' : 'Siswa'}</span><md-text-button class="bar__switch" href="#/">Ganti peran</md-text-button>` : nothing}
+      </header>
+      ${v.role === 'guru' ? html`<nav class="tabs" aria-label="Bagian guru">${tab('guru', 'Perlu diulang')}${tab('guru/siswa', 'Siswa')}</nav>` : nothing}
+      <main tabindex="-1">
+        <div class="head">${v.back ? html`<a class="back" href=${v.back[0]}>${icon('arrow_back')}${v.back[1]}</a>` : nothing}<h1 tabindex="-1" lang=${v.lang || nothing}>${v.title}</h1></div>
+        ${failed.length ? problem({ title: 'Data terbaru gagal dimuat', detail: 'Yang tampil adalah data sebelumnya.' }, html`<md-filled-button @click=${reload}>Muat ulang</md-filled-button>`) : nothing}
+        ${v.body}
+      </main>
+      <footer>Demo dengan data siswa rekaan. Perkiraan model bisa keliru. ${key === 'model' ? html`<a href="#/">Ke halaman awal</a>` : html`<a href="#/model">Tentang model</a>`}</footer>
+    </div>`, document.getElementById('root'));
+    document.title = v.title + ' | neuroretain';
+    if (moved && ui.started) { // pindah halaman: fokus ke judul; gulungan kembali ke tempat terakhir di rute itu
+      document.querySelector('h1').focus({ preventScroll: true });
+      window.scrollTo(0, (kept.get(key) || {}).scroll || 0);
+    }
+    if (ui.focus) { // fokus yang diminta sebuah aksi, setelah sasarannya ada di halaman
+      const target = document.querySelector(ui.focus);
+      if (target) { target.focus(); ui.focus = null; }
+    }
+    ui.started = true;
   }
   window.addEventListener('hashchange', draw);
   draw();

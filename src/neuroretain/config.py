@@ -83,10 +83,11 @@ RUNS = {
 BOOTSTRAP_SAMPLES = 1000
 ECE_BINS = 15
 
-# Horizon perkiraan (hari). Di atas dua minggu ditolak: data evaluasi tidak mendukungnya.
+# Horizon perkiraan bawaan antarmuka inferensi (hari sejak jawaban terakhir).
 HORIZONS_DAYS = (0, 7)
-MAX_HORIZON_DAYS = 14
 
-# Demo web. Ambang ulang adalah asumsi yang bisa diubah guru di layar, bukan hasil validasi.
+# Demo web. Ambang ulang adalah asumsi, bukan hasil validasi. Perkiraan dari kurang dari
+# MIN_PRACTICE jawaban belum dipakai untuk saran: terlalu sering bertentangan dengan hitungannya.
 REVIEW_BELOW = 0.5
+MIN_PRACTICE = 3
 DEMO_STUDENTS = 30
